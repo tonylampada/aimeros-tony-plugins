@@ -1,0 +1,26 @@
+{
+  "id": "chess",
+  "name": "Chess",
+  "version": "0.1.0",
+  "description": "Xadrez contra o agente da conversa: você joga no tabuleiro, ele responde pela CLI. A partida é um arquivo .pgn.",
+  "icon": "shapes",
+  "settings": {
+    "side": { "type": "select", "label": "Você joga de", "description": "Vale para as partidas novas. De pretas, o agente faz o primeiro lance.", "options": [{ "value": "white", "label": "Brancas" }, { "value": "black", "label": "Pretas" }], "default": "white" },
+    "name": { "type": "string", "label": "Seu nome", "description": "Como o agente é avisado dos seus lances.", "default": "Tony" }
+  },
+  "contributes": {
+    "views": {
+      "board": { "title": "Xadrez", "icon": "shapes", "file": true, "description": "Uma partida guardada num arquivo .pgn" }
+    },
+    "backend": "backend.js",
+    "cli": {
+      "verbs": {
+        "new": { "usage": "aimeros chess new [file.pgn]", "description": "Start a game and open its board (default file: chess/<date>.pgn in the space's folder)" },
+        "move": { "usage": "aimeros chess move <file.pgn> <move>", "description": "Play your move, in SAN (Nf3, exd5, O-O, e8=Q) or as squares (g1f3)" },
+        "show": { "usage": "aimeros chess show <file.pgn>", "description": "Print the position: FEN, board, moves so far, whose turn, legal moves" },
+        "open": { "usage": "aimeros chess open <file.pgn>", "description": "Open the board of a game that is already there, and take it over as the agent who plays it" }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar</title>
+<link rel="stylesheet" href="scope.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="10" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55"/><path d="M10 10 15.6 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10" r="1.7" fill="currentColor"/></svg>
+    <span>Radar</span><small id="today"></small>
+  </div>
+  <div class="seg" id="seg" role="group" aria-label="Scope"></div>
+  <div class="sp"></div>
+  <button class="selma" id="selma" title="Show what the agent did (5)"></button>
+  <button class="btn" id="addbtn" title="Add an item (c)"><span>+</span><span class="t">Add</span><kbd class="t">c</kbd></button>
+  <button class="btn ghost" id="helpbtn" title="Keys (?)"><span class="t">Keys</span><kbd>?</kbd></button>
+  <div class="addbox" id="addbox"><input id="addin" placeholder="What must not drop?" autocomplete="off"><p id="addhint"></p></div>
+</header>
+<main class="stage">
+  <section class="scope" id="scope" aria-label="Radar map">
+    <svg id="svg"></svg>
+    <svg id="sweep" aria-hidden="true"></svg>
+    <div id="labs"></div>
+    <div id="blips"></div>
+    <div class="crumb" id="crumb"></div>
+    <div class="tag" id="tag"></div>
+    <div class="legend" aria-hidden="true">
+      <div><span class="k"><i class="o" style="width:8px;height:8px"></i><i class="o" style="width:12px;height:12px"></i><i class="o" style="width:17px;height:17px;border-width:2px"></i></span>size is weight</div>
+      <div><span class="k"><i class="rd"></i></span>now or overdue</div>
+      <div><span class="k"><i class="nd"></i></span>new, not kept yet</div>
+      <div><span class="k"><i class="da"></i></span>waiting or stale</div>
+    </div>
+    <div class="hint" aria-hidden="true"><span><kbd>j</kbd><kbd>k</kbd> step</span><span><kbd>d</kbd> done</span><span><kbd>[</kbd><kbd>]</kbd> slice</span></div>
+    <div class="toast" id="toast"></div>
+  </section>
+  <div class="split" id="split" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to give the map or the list more room. Double-click to reset."></div>
+  <aside class="panel"><div class="pin">
+    <div class="plist" id="plist">
+      <nav class="lens" id="lens" role="tablist" aria-label="Horizon"></nav>
+      <div class="head"><h2 id="h2"></h2><p id="hp"></p><button class="mini" id="hclear" data-act="clearall" title="Clear every notification shown here" hidden>Clear all</button></div>
+      <div class="strips" id="strips"></div>
+      <div class="dock" id="dock"></div>
+    </div>
+    <div class="detail" id="detail"></div>
+  </div></aside>
+</main>
+<div class="echo" id="echo"></div>
+<div class="help" id="help"><div class="box">
+  <h3>Keys</h3>
+  <dl>
+    <dt><kbd>a</kbd></dt><dd>Everything; an area by its letter</dd>
+    <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Previous, next slice</dd>
+    <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Today, week, later</dd>
+    <dt><kbd>4</kbd><kbd>5</kbd><kbd>0</kbd></dt><dd>Waiting, what is new, everything</dd>
+    <dt><kbd>j</kbd><kbd>k</kbd></dt><dd>Next, previous item</dd>
+    <dt><kbd>o</kbd></dt><dd>Open the source</dd>
+    <dt><kbd>d</kbd></dt><dd>Done</dd>
+    <dt><kbd>z</kbd></dt><dd>Undo</dd>
+    <dt><kbd>s</kbd></dt><dd>Push one ring later</dd>
+    <dt><kbd>S</kbd></dt><dd>Pull one ring sooner</dd>
+    <dt><kbd>y</kbd></dt><dd>Keep a new item</dd>
+    <dt><kbd>x</kbd></dt><dd>Dismiss it</dd>
+    <dt><kbd>e</kbd></dt><dd>Edit the note</dd>
+    <dt><kbd>t</kbd></dt><dd>Write to the agent about this item</dd>
+    <dt><kbd>c</kbd></dt><dd>Add an item</dd>
+    <dt><kbd>r</kbd></dt><dd>Replay the sweep</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Step back out</dd>
+    <dt><kbd>?</kbd></dt><dd>This sheet</dd>
+  </dl>
+</div></div>
+<script src="/assets/aimeros-plugin.js"></script>
+<script src="scope.js"></script>
+</body>
+</html>

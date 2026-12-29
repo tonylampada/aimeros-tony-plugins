@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+// A stand-in for the agent, for the plugin's e2e test. Its file is named `claude`, so AimerOS takes the
+// terminal for an agent's. When it is told of a move (a line with "aimeros chess move <file> <lance>") it
+// looks at the position with `aimeros chess show` and answers with `aimeros chess move`, the way a real
+// agent would: the next line of <conf>.replies when there is one, else the first legal move.
+// Its first word is a JSON file { url, bin, state } the test writes once the server is up (`state` is where
+// the scratch server keeps the key the CLI sends).
+const fs = require('fs');
+const { execFileSync } = require('child_process');
+const conf = process.argv[2];
+const log = (s) => { fs.appendFileSync(conf + '.log', s + '\n'); process.stdout.write(s + '\n'); };
+const cli = (...args) => {
+  const { url, bin, state } = JSON.parse(fs.readFileSync(conf, 'utf8'));
+  return execFileSync(process.execPath, [bin, ...args], { env: { ...process.env, AIMEROS_URL: url, ...(state ? { AIMEROS_STATE: state } : {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+};
+process.stdout.write('stand-in agent: ready\n');
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  log(`TOLD ${line}`);
+  const m = /aimeros chess move (\S+) <lance>/.exec(line);
+  if (!m) return;
+  try {
+    const shown = cli('chess', 'show', m[1]);
+    const legal = (/^Legal moves: (.*)$/m.exec(shown) || [])[1];
+    if (!legal) return log('NOTHING TO PLAY');
+    let reply = '';
+    try { const all = fs.readFileSync(conf + '.replies', 'utf8').split('\n').filter(Boolean); reply = all.shift() || ''; fs.writeFileSync(conf + '.replies', all.join('\n')); } catch {}
+    reply = reply || legal.split(' ')[0];
+    log(`PLAYED ${reply}: ${cli('chess', 'move', m[1], reply).trim().split('\n')[0]}`);
+  } catch (e) { log(`FAILED ${(e.stderr || e.message || '').toString().trim().split('\n')[0]}`); }
+});

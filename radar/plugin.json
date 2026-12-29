@@ -1,0 +1,43 @@
+{
+  "id": "radar",
+  "name": "Radar",
+  "version": "0.1.0",
+  "icon": "clock",
+  "description": "A round radar of what must not drop: rings are urgency, slices are themes, each item carries a note and suggested actions that go to the agent as a message. The agent adds, moves and shows items by command, and says what it did in a feed the user reads and clears.",
+  "settings": {
+    "agent": { "type": "string", "label": "Agent's name", "description": "How the pane names the agent that keeps the radar (\"Tell Selma…\", \"new from Selma\").", "default": "Selma" }
+  },
+  "contributes": {
+    "views": {
+      "scope": { "title": "Radar", "icon": "clock", "file": true, "description": "A radar kept in a .json file" }
+    },
+    "backend": "backend.js",
+    "cli": {
+      "verbs": {
+        "open": { "usage": "aimeros radar open [file.json]", "description": "Open the radar beside the conversation (default: the space's radar). The file named here becomes the space's radar" },
+        "list": { "usage": "aimeros radar list [--slice <slice>] [--ring <ring>] [--new] [--done] [--dismissed]", "description": "The items, one per line: id, ring, due, slice, weight, title" },
+        "show": { "usage": "aimeros radar show <id>", "description": "One item in full, with its note and the path of the note's file" },
+        "where": { "usage": "aimeros radar where", "description": "What the user is looking at in the pane now: scope, slice, lens, the open item" },
+        "add": { "usage": "aimeros radar add \"<title>\" --slice <slice> [--ring now|today|week|later|waiting|watch] [--icon <emoji>] [--next \"…\"] [--sub \"…\"] [--due YYYY-MM-DD] [--weight 1-5] [--effort 2min|15min|1h|half-day|more] [--people a,b] [--source <type>] [--ref <url>] [--id <slug>] [--note \"<markdown>\"] [--action \"<label>::<message>\"] [--new] [--say \"<what happened>\"]", "description": "Add an item. --new marks it as found by you and not yet kept by the user. --say writes its notification (without it, a --new item is announced with its --sub)" },
+        "set": { "usage": "aimeros radar set <id> [--name \"<new title>\"] [--slice …] [--ring …] [--icon …] [--next …] [--sub …] [--due …] [--weight …] [--effort …] [--people …] [--source …] [--ref …] [--stale yes|no] [--new yes|no] [--say \"<what happened>\"]", "description": "Change fields of an item. --say writes a notification about the change" },
+        "move": { "usage": "aimeros radar move <id> <ring | slice> [--say \"<what happened>\"]", "description": "Put an item on another ring or in another slice. --say writes a notification about the move" },
+        "done": { "usage": "aimeros radar done <id> [--say \"<what happened>\"]", "description": "The item is done: it leaves the radar. --say tells the user it closed by itself" },
+        "dismiss": { "usage": "aimeros radar dismiss <id>", "description": "Not for the radar: it leaves, and stays remembered so it is not brought back" },
+        "keep": { "usage": "aimeros radar keep <id>", "description": "The user keeps an item you found: it stops being new" },
+        "restore": { "usage": "aimeros radar restore <id>", "description": "Bring back a done or dismissed item" },
+        "notify": { "usage": "aimeros radar notify <id | -> \"<what happened>\" [--kind new|up|changed|closed|waiting] [--ref <url>]", "description": "Tell the user, in one sentence, what you did to an item on your own (\"-\": about no item). It shows in the pane's New tab until they clear it" },
+        "feed": { "usage": "aimeros radar feed [--all]", "description": "The notifications the user has not cleared, newest first (--all: the cleared ones of the last 7 days too)" },
+        "clear": { "usage": "aimeros radar clear <notification id | all>", "description": "Clear a notification, or all of them. The items are not touched" },
+        "note": { "usage": "aimeros radar note <id> [\"<markdown>\" | --from <file.md> | --clear]", "description": "Write the item's note, point it at a .md that exists, or (with nothing) print the note's file to edit it yourself" },
+        "action": { "usage": "aimeros radar action <id> add \"<label>\" \"<the message it sends you>\"   |   aimeros radar action <id> clear", "description": "The suggestions shown on an item: a tap puts the message in a box, the user sends it to you" },
+        "slice": { "usage": "aimeros radar slice add <area> <emoji> <name>   |   slice rename <slice> <new name> [emoji]   |   slice remove <slice> [into <other>]   |   slice list", "description": "The slices of the dial" },
+        "area": { "usage": "aimeros radar area add <key> <#rrggbb> [Name]   |   area set <key> [--color #rrggbb] [--name Name]   |   area remove <key>   |   area list", "description": "The areas: groups of slices, each a colour" },
+        "focus": { "usage": "aimeros radar focus <slice | none>", "description": "Open a slice in the user's pane" },
+        "select": { "usage": "aimeros radar select <id | none>", "description": "Open an item in the user's pane" },
+        "lens": { "usage": "aimeros radar lens <today|week|later|waiting|new|all>", "description": "Switch the pane's horizon" },
+        "scope": { "usage": "aimeros radar scope <all | area>", "description": "Show everything, or one area, in the pane" }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

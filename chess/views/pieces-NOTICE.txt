@@ -1,0 +1,5 @@
+The piece drawings in pieces.js are the "cburnett" chess set by Colin M.L. Burnett
+(https://en.wikipedia.org/wiki/User:Cburnett), taken from the lichess.org repository
+(public/piece/cburnett), where they are distributed under the GNU GPL, version 2 or later.
+The originals on Wikimedia Commons are also offered under the BSD licence and the GFDL.
+The paths are unchanged; only the outer <svg> element was removed.

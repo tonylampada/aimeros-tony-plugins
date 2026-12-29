@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xadrez</title>
+<link rel="stylesheet" href="/assets/aimeros-plugin.css">
+<link rel="stylesheet" href="board.css">
+</head>
+<body>
+<main id="app">
+  <div class="who" id="top"></div>
+  <div class="wrap" id="wrap">
+    <svg id="board" viewBox="0 0 800 800" role="img" aria-label="Tabuleiro de xadrez"></svg>
+    <div id="promo" hidden></div>
+  </div>
+  <div class="who" id="bottom"></div>
+  <div id="status" role="status" aria-live="polite"><span id="say">Abrindo a partida…</span><span id="acts"></span></div>
+  <div class="row tools">
+    <button type="button" id="flip">Virar tabuleiro</button>
+    <button type="button" id="undo" disabled>Voltar lance</button>
+    <button type="button" id="new" class="pri" hidden>Nova partida</button>
+  </div>
+  <ol id="moves" aria-label="Lances"></ol>
+</main>
+<script src="/assets/aimeros-plugin.js"></script>
+<script src="pieces.js"></script>
+<script src="board.js"></script>
+</body>
+</html>
