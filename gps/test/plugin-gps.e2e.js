@@ -1,22 +1,28 @@
-// The GPS plugin in a real browser (docs/plugins.md, "The GPS plugin"): the pane shows where the device is and
+// The GPS plugin in a real browser, on AimerOS's own test harness (a scratch herdr-core and server: nothing of
+// the user's is touched): the pane shows where the device is and
 // follows it, an agent sets a route with the plugin's verbs and is told the turn, the new route and the
 // arrival, places are held, searched, pinned and pointed at, and the same pane works on a phone.
 //
 // Nothing here is real: the device's position is Chrome's stand-in for one (Playwright's geolocation), the
-// town is made up and stands in the open sea (test/fixtures/gps/fake-osm.js), and the tile, geocoding,
+// town is made up and stands in the open sea (test/fixtures/fake-osm.js), and the tile, geocoding,
 // routing and places servers are that fixture. No test reaches a public server.
+//
+//   AIMEROS_REPO=~/repos/aimeros node --test --test-concurrency=1 test/plugin-gps.e2e.js
+//   GPS_SHOTS=<folder>    also saves screenshots there
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { open, pointerIn, PHONE } = require('./harness');
-const fake = require('../fixtures/gps/fake-osm.js');
+const fake = require('./fixtures/fake-osm.js');
 
-const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
+const REPO = process.env.AIMEROS_REPO || path.join(os.homedir(), 'repos', 'aimeros');
+const { open, pointerIn, PHONE } = require(path.join(REPO, 'test', 'e2e', 'harness'));
+const PLUGIN = path.join(__dirname, '..');
+const BIN = path.join(REPO, 'bin', 'aimeros');
 const HEARD = path.join(os.tmpdir(), `am-gps-e2e-${process.pid}.txt`);
-const STANDIN = path.join(__dirname, '..', 'fixtures', 'plugins', 'claude');
+const STANDIN = path.join(REPO, 'test', 'fixtures', 'plugins', 'claude');
 const SHOTS = process.env.GPS_SHOTS;
 let t, page, agent, osm, S;
 const asked = []; // what the browser itself asked of the stand-in servers: nothing, ever
@@ -85,6 +91,7 @@ test.before(async () => {
     fs.mkdirSync(path.dirname(path.join(t.pluginsDir, 'probe', name)), { recursive: true });
     fs.writeFileSync(path.join(t.pluginsDir, 'probe', name), body);
   }
+  fs.symlinkSync(PLUGIN, path.join(t.pluginsDir, 'gps'));
   await t.api('/api/plugin/enable', { id: 'probe' });
   await t.api('/api/plugin/enable', { id: 'gps' });
   assert.strictEqual((await settings(osm.settings)).status, 200);

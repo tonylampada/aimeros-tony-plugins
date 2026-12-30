@@ -1,4 +1,4 @@
-// A stand-in for the servers the GPS plugin asks (plugins/gps/lib/osm.js): a tile server, Nominatim, Photon, an
+// A stand-in for the servers the GPS plugin asks (lib/osm.js): a tile server, Nominatim, Photon, an
 // OSRM router and Overpass, in one process, for a town that does not exist. "Porto Nulo" stands on Null Island
 // (0° N, 0° E, open sea): a grid of avenues (east to west) and streets (north to south) 0.002° apart, about
 // 222 m. No test touches a real server, and no place here is anybody's.

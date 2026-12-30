@@ -1,20 +1,22 @@
-// The GPS plugin (plugins/gps): its manifest and the permissions its view asks for, the arithmetic of a route
+// The GPS plugin: its manifest and the permissions its view asks for, the arithmetic of a route
 // (views/nav.js), what it asks of other servers and how gently (lib/osm.js), and its routes, verbs and what it
 // tells the agent, against a stand-in for a tile server, Nominatim, Photon, OSRM and Overpass
-// (test/fixtures/gps/fake-osm.js). The town is made up and stands in the open sea: no test reaches a real
-// server, and no place is anybody's.
+// (test/fixtures/fake-osm.js). The town is made up and stands in the open sea: no test reaches a real
+// server, and no place is anybody's. AimerOS's own plugin loader runs the backend (a scratch state folder).
+//
+//   AIMEROS_REPO=~/repos/aimeros node --test test/plugin-gps.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const plugins = require('../lib/plugins');
-const N = require('../plugins/gps/views/nav.js');
-const osmLib = require('../plugins/gps/lib/osm.js');
-const fake = require('./fixtures/gps/fake-osm.js');
+const N = require('../views/nav.js');
+const osmLib = require('../lib/osm.js');
+const fake = require('./fixtures/fake-osm.js');
 
-const ROOT = path.join(__dirname, '..');
-const GPS = path.join(ROOT, 'plugins', 'gps');
+const ROOT = process.env.AIMEROS_REPO || path.join(os.homedir(), 'repos', 'aimeros');
+const plugins = require(path.join(ROOT, 'lib', 'plugins'));
+const GPS = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what, ms = 6000) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await f()) return; await sleep(20); } assert.fail(`never: ${what}`); };
 const made = [], managers = [];
@@ -292,10 +294,14 @@ test('one call at a time to a host, with a pause between; tiles do not wait', as
 // ---------- the backend: routes, verbs, what the agent is told ----------
 function manager({ settings = {}, agents = { pane1: true } } = {}) {
   const state = tmp(), logs = [], told = [];
-  const store = require('../lib/store').open(state);
+  const store = require(path.join(ROOT, 'lib', 'store')).open(state);
+  // The user's plugins folder, with this checkout in it.
+  const dir = path.join(state, 'plugins-of-the-user');
+  fs.mkdirSync(dir);
+  fs.symlinkSync(GPS, path.join(dir, 'gps'));
   const log = (...a) => logs.push(a.join(' '));
   const P = plugins.create({
-    ROOT, STATE: state, store, dir: path.join(state, 'none'), log: { log, warn: log, error: log },
+    ROOT, STATE: state, store, dir, log: { log, warn: log, error: log },
     hooks: {
       spaceFor: () => ({ id: 's1', name: 'Drive', folder: state }), openPane: async () => ({ id: 'pane1', existed: false }), agent: async () => null, notify: async () => ({ sent: 0 }),
       // The stand-in for ctx.tell: a pane an agent opened, or a terminal an agent runs in; anything else is refused.
@@ -348,7 +354,7 @@ test('the position is the pane\'s to post: not a script\'s, not a wrong one; it 
   assert.ok(!/0\.0041|0\.0046/.test(fs.readFileSync(path.join(state, 'state.jsonl'), 'utf8')), 'nor in the server\'s state');
 });
 test('of two branches with one name the nearest is the destination, and only a twin can replace the first match', () => {
-  const src = fs.readFileSync(require.resolve('../plugins/gps/backend.js'), 'utf8').match(/function nearestTwin[\s\S]*?\n}/)[0];
+  const src = fs.readFileSync(require.resolve('../backend.js'), 'utf8').match(/function nearestTwin[\s\S]*?\n}/)[0];
   const pick = new Function('N', `${src}; return nearestTwin;`)({ dist: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) });
   const p = (name, lat, kind) => ({ name, lat, lon: 0, kind });
   const far = p('Mercado Sol, Rua Um 1, Leste', 9, 'supermarket'), near = p('Mercado Sol, Rua Dois 2, Oeste', 1, 'supermarket');
