@@ -383,6 +383,7 @@ test('the camera: off until the user taps it; then the agent looks, and gets one
   const pic = fs.readFileSync(lookFile());
   assert.deepStrictEqual([[...pic.subarray(0, 3)], fs.statSync(lookFile()).mode & 0o777, sent.length], [[0xff, 0xd8, 0xff], 0o600, 1], 'a JPEG, the owner\'s alone, sent once');
   assert.ok(pic.length > 2000 && pic.length < 1024 * 1024, `${pic.length} bytes`);
+  if (SHOTS) fs.copyFileSync(lookFile(), path.join(SHOTS, 'look.jpg')); // the stand-in camera's test card
   // Another pane in front: the app closes the camera, the picture is deleted, and a look says why.
   await t.api('/api/pane/open', { space: S, target: 'plugin:probe/plain' });
   await until(async () => !(await camVideo()) && !fs.existsSync(lookFile()), 'the camera is closed and the picture deleted');
