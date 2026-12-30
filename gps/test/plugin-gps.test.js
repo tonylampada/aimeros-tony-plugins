@@ -319,6 +319,8 @@ function manager({ settings = {}, agents = { pane1: true } } = {}) {
     const res = { headersSent: false, writeHead(code, headers) { this.code = code; this.headers = headers; this.headersSent = true; }, end(b) { this.body = b; } };
     return Promise.resolve(P.handle('gps', method, rest.split('?')[0], { body: body || {}, url: url(rest), req: { headers: origin ? { origin } : {} }, res })).then((out) => (out === undefined ? res : out));
   };
+  // A fix as the iPhone app sends it: AimerOS hands it to the backend, and answers whether the next is wanted.
+  const app = (lat, lon, more = {}) => P.position('gps', { lat, lon, accuracy: 8, heading: null, speed: null, altitude: null, at: Date.now(), device: { id: 'd1', name: 'A phone' }, ...more });
   const fix = (lat, lon, more = {}) => call('POST', 'fix', { pane: 'pane1', follow: true, ...more, fix: { lat, lon, accuracy: 8, ...(more.fix || {}) } });
   const cli = (verb, ...args) => P.cli({ command: 'gps', verb, args, cwd: state, who: { terminal: 't7' } });
   const trip = async () => (await call('GET', 'state')).trip;
@@ -329,15 +331,15 @@ function manager({ settings = {}, agents = { pane1: true } } = {}) {
     await P.handle('gps', 'POST', 'watch', { body: { pane, view }, url: url('watch'), req: { headers: { origin: 'http://aimeros.test' } }, res });
     return { got, looks: () => got.filter((x) => x.t === 'look').length, leave: () => res.end() };
   };
-  return { P, state, logs, told, call, fix, cli, trip, watch };
+  return { P, state, logs, told, call, fix, app, cli, trip, watch };
 }
 const text = (r) => r.out.join('\n');
 
 test('where: nothing before a position; then the place, the address, the move; and how old the fix is', async () => {
   const { cli, fix, call } = manager();
-  assert.match(text(await cli('where')), /^No position yet\. The GPS pane must be open and on screen .*\nRoute: none$/);
-  assert.deepStrictEqual(await fix(0.004, 0.0081, { fix: { heading: 91, speed: 12 } }), { rev: 0 });
-  assert.strictEqual(text(await cli('where')), 'Position: 0.00400, 0.00810 (±8 m), fix now\nNear: Avenida Atlântica 140, Porto Nulo\nMoving: 43 km/h, heading east (91°)\nRoute: none');
+  assert.match(text(await cli('where')), /^No position yet\. The GPS pane must be open on the device that moves .* In a browser the pane must also be on screen; in the iPhone app it goes on with the screen locked\.\nRoute: none$/);
+  assert.deepStrictEqual(await fix(0.004, 0.0081, { fix: { heading: 91, speed: 12 } }), { rev: 0, source: 'pane', told: [] });
+  assert.strictEqual(text(await cli('where')), 'Position: 0.00400, 0.00810 (±8 m), fix now\nSource: the GPS pane, only while it is on screen\nNear: Avenida Atlântica 140, Porto Nulo\nMoving: 43 km/h, heading east (91°)\nRoute: none');
   await fix(0.004, 0.0081);
   assert.match(text(await cli('where')), /\nMoving: no \(standing still, or the device gives no speed\)\n/);
   assert.deepStrictEqual((await call('GET', 'state')).fix.pane, 'pane1');
@@ -569,9 +571,9 @@ test('a tile is served as a picture, and the status says what is wrong with a se
   assert.deepStrictEqual([res.code, res.headers['content-type'], res.headers['x-content-type-options'], res.headers['content-security-policy']], [200, 'image/png', 'nosniff', "default-src 'none'; sandbox"]);
   assert.deepStrictEqual([...res.body.slice(1, 4)].map((c) => String.fromCharCode(c)).join(''), 'PNG');
   await assert.rejects(() => m.call('GET', 'tile/14/99999/1.png'), { status: 400 });
-  assert.deepStrictEqual(await m.P.health('gps'), { ok: true, text: 'Ready · no position yet', hint: null, detail: 'The position is read by the pane while it is on screen, and kept in memory only. The camera is off until you turn it on in the pane: one picture at a time, when an agent asks to look, deleted when the camera goes off.' });
+  assert.deepStrictEqual(await m.P.health('gps'), { ok: true, text: 'Ready · no position yet', hint: null, detail: 'The position is read by the pane while it is on screen, or by the iPhone app, which goes on with the screen locked while the plugin has use for it. Only the latest is kept, in memory. The camera is off until you turn it on in the pane: one picture at a time, when an agent asks to look, deleted when the camera goes off.' });
   await m.fix(0.004, 0.004);
-  assert.match((await m.P.health('gps')).text, /^Ready · position now$/);
+  assert.match((await m.P.health('gps')).text, /^Ready · position now, from the pane$/);
   m.P.setSettings('gps', { routeServer: 'osrm' });
   assert.deepStrictEqual([(await m.P.health('gps')).ok, (await m.P.health('gps')).text], [false, 'Routing server: not a web address (Settings → Plugins → GPS)']);
 });
@@ -610,7 +612,7 @@ test('look: the pane is asked for a picture of now; the agent gets a file to rea
   const lines = r.out;
   assert.strictEqual(lines[0], `Picture: ${lookFile(m)} (1280×720, taken now by the camera of the device the map is on)`);
   assert.strictEqual(lines[1], 'Read that file to see it. It is the latest picture only: the next look replaces it, and it is deleted when the camera goes off.');
-  assert.deepStrictEqual(lines.slice(2), ['Position: 0.00400, 0.00810 (±8 m), fix now', 'Near: Avenida Atlântica 140, Porto Nulo', 'Moving: 43 km/h, heading east (91°)', 'Route: none'], 'the same facts as where');
+  assert.deepStrictEqual(lines.slice(2), ['Position: 0.00400, 0.00810 (±8 m), fix now', 'Source: the GPS pane, only while it is on screen', 'Near: Avenida Atlântica 140, Porto Nulo', 'Moving: 43 km/h, heading east (91°)', 'Route: none'], 'the same facts as where');
   assert.deepStrictEqual([w.looks(), other.looks()], [1, 0], 'only the pane that has the camera is asked');
   // The file: the picture itself, the owner's alone, in the plugin's data folder and not in the plugin's own.
   assert.ok(fs.readFileSync(lookFile(m)).equals(jpegBytes(400, 1)));
@@ -723,4 +725,158 @@ test('the zoom: wide under way, close at a turn, and still close just after it',
   assert.strictEqual(look(T + 20, 2), 120);
   assert.strictEqual(look(T + 60, 2), 350);
   assert.ok(Math.abs(N.zoomFor(156543.034, 1, 0)) < 0.01 && Math.abs(N.zoomFor(100, 200, 0) - N.zoomFor(200, 200, 0) - 1) < 1e-9);
+});
+
+// ---------- the position from the phone's app (exports.position) ----------
+// A backend reads its waits when it loads: a test sets them, makes its manager, and puts them back.
+function withEnv(env, make) {
+  const before = {};
+  for (const k of Object.keys(env)) { before[k] = process.env[k]; process.env[k] = env[k]; }
+  try { return make(); } finally { for (const k of Object.keys(env)) { if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k]; } }
+}
+test('the phone\'s app is a source of the position: where and the status say so, and a pane\'s own fix is not the position while the app\'s come', async () => {
+  const m = withEnv({ AIMEROS_GPS_APP_FRESH_MS: '150' }, () => manager());
+  assert.strictEqual(await m.app(0.004, 0.0081, { heading: 91, speed: 12 }), true, 'the plugin was just turned on: the next one is wanted');
+  assert.strictEqual(text(await m.cli('where')), 'Position: 0.00400, 0.00810 (±8 m), fix now\nSource: the phone\'s app, which goes on with the screen locked\nNear: Avenida Atlântica 140, Porto Nulo\nMoving: 43 km/h, heading east (91°)\nRoute: none');
+  assert.match((await m.P.health('gps')).text, /^Ready · position now, from the phone's app$/);
+  assert.strictEqual((await m.call('GET', 'state')).fix.source, 'app');
+  // The pane on that phone posts what its page heard, or a pane elsewhere posts another place.
+  assert.deepStrictEqual(await m.fix(0.03, 0.03), { rev: 0, source: 'app', told: [] });
+  const f = (await m.call('GET', 'state')).fix;
+  assert.deepStrictEqual([f.lat, f.lon, f.source], [0.004, 0.0081, 'app'], 'the app\'s stands');
+  // A fix that is none changes nothing and breaks nothing.
+  for (const bad of [{ lat: 'x', lon: 0 }, { lat: 91, lon: 0 }, {}, null]) assert.strictEqual(typeof await m.P.position('gps', bad), 'boolean', JSON.stringify(bad));
+  assert.strictEqual((await m.call('GET', 'state')).fix.lat, 0.004);
+  // The app went quiet (the reading was stopped): the pane's is the position again.
+  await sleep(200);
+  assert.deepStrictEqual(await m.fix(0.03, 0.03), { rev: 0, source: 'pane', told: [] });
+  assert.match(text(await m.cli('where')), /^Position: 0\.03000, 0\.03000 \(±8 m\), fix now\nSource: the GPS pane, only while it is on screen\n/);
+  assert.match((await m.P.health('gps')).text, /from the pane$/);
+});
+test('an app\'s fix that stopped coming says where the phone last was, and how it starts again; none is written down or logged', async () => {
+  const m = manager();
+  await m.app(0.00412345, 0.00467891, { speed: 9, heading: 88 });
+  await m.cli('route', 'Padaria Aurora');
+  await m.app(0.00412399, 0.00567891, { speed: 9, heading: 88 });
+  const held = require(path.join(GPS, 'backend.js'))._state;
+  held.fix.got -= 60 * 1000;
+  assert.match(text(await m.cli('where')), /^Position: 0\.00412, 0\.00568 \(±8 m\), fix 60 s ago \(the phone stopped sending, and starts again when the GPS pane is opened in its app: this is where it last was\)\nSource: the phone's app/);
+  assert.deepStrictEqual(fs.readdirSync(path.join(m.state, 'plugins', 'gps'), { recursive: true }).filter((f) => !String(f).startsWith('tiles')), ['trip.json']);
+  assert.ok(!/0\.0041|0\.0046|0\.0056/.test(fs.readFileSync(path.join(m.state, 'plugins', 'gps', 'trip.json'), 'utf8')), 'no position on disk');
+  assert.ok(!/0\.0041|0\.0046|0\.0056/.test(m.logs.join('\n')), `nothing of it in the log: ${m.logs.join(' | ')}`);
+  assert.ok(!/0\.0041|0\.0046|0\.0056/.test(fs.readFileSync(path.join(m.state, 'state.jsonl'), 'utf8')), 'nor in the server\'s state');
+  m.P.reload('gps');
+  assert.strictEqual((await m.call('GET', 'state')).fix, null, 'and it does not outlive the backend');
+});
+test('with no pane on screen the turns are told from the app\'s fixes: each once, then the arrival', async () => {
+  // The agent ran the verbs (terminal t7); no pane ever posted: the phone is in a pocket.
+  const m = manager({ agents: { t7: true } });
+  await m.app(0.004, 0.004, { speed: 10 });
+  await m.cli('route', 'Padaria Aurora');
+  await m.app(0.004, 0.0048, { speed: 10 });
+  assert.deepStrictEqual(m.told, [], 'too far ahead yet');
+  await m.app(0.004, 0.0072, { speed: 10 });
+  assert.strictEqual(m.told.length, 1);
+  assert.match(m.told[0].text, /^🧭 GPS: In 550 m, turn left onto Rua Sete\. 2\.1 km and 3 min to go, ETA \d\d:\d\d\. \(A turn cue from the GPS pane: /);
+  assert.strictEqual(m.told[0].to, 't7');
+  await m.app(0.004, 0.0085, { speed: 10 });
+  await m.app(0.004, 0.011, { speed: 10 });
+  assert.strictEqual(m.told.length, 1, 'a turn is told once');
+  await m.app(0.008, 0.012, { speed: 10 });
+  assert.match(m.told[1].text, /^🧭 GPS: In 450 m, turn right onto Avenida das Marés\. /);
+  await m.app(0.012, 0.0179, { speed: 3 });
+  assert.strictEqual(await m.app(0.012, 0.018, { speed: 0 }), true);
+  assert.deepStrictEqual(m.told.slice(2).map((t) => t.text), ['🧭 GPS: arrived at Padaria Aurora, Avenida das Marés 120, Porto Nulo.']);
+  assert.strictEqual((await m.trip()).arrived, true);
+});
+test('a pane that showed before the screen went off: its agent is the one told, and off the route a new one is told too', async () => {
+  const m = manager({ settings: { tell: 'events' } });
+  await m.fix(0.004, 0.004, { fix: { speed: 10 } }); // the pane, on screen: then the phone is locked
+  await m.cli('route', 'Padaria Aurora');
+  for (const lon of [0.0061, 0.0062, 0.0063]) { await m.app(0.0072, lon, { speed: 10 }); await sleep(5); }
+  await until(() => m.told.length, 'the new route is told');
+  assert.match(m.told[0].text, /^🧭 GPS: off the route: a new one to Padaria Aurora, /);
+  assert.strictEqual(m.told[0].to, 'pane1', 'the agent that opened the pane the user was following');
+});
+test('a pane on the phone\'s screen still decides: a map moved away tells nothing, a pane that speaks keeps the agent quiet; its word holds only while it shows', async () => {
+  const drive = async (more) => {
+    const m = withEnv({ AIMEROS_GPS_PANE_FRESH_MS: '150' }, () => manager());
+    await m.app(0.004, 0.004, { speed: 10 });
+    await m.cli('route', 'Padaria Aurora');
+    await m.fix(0.004, 0.0071, { fix: { speed: 10 }, ...more }); // the pane shows, and says what it does
+    await m.app(0.004, 0.0072, { speed: 10 });
+    return m;
+  };
+  let m = await drive({ follow: false });
+  assert.deepStrictEqual(m.told, [], 'the user moved the map away: nothing is told');
+  await sleep(200); // the screen went off: the pane says nothing of itself any more
+  await m.app(0.004, 0.0073, { speed: 10 });
+  assert.match(m.told[0].text, /^🧭 GPS: In 500 m, turn left onto Rua Sete\. /, 'in a pocket the user is being guided');
+  m = await drive({ voice: true });
+  assert.deepStrictEqual(m.told, [], 'the pane says the turns aloud');
+  m = await drive({});
+  assert.strictEqual(m.told.length, 1, 'a pane that follows and is silent: the agent is told');
+});
+test('no turn is said twice: the agent is not told what the pane spoke, and the pane hears what the agent was told', async () => {
+  const m = withEnv({ AIMEROS_GPS_PANE_FRESH_MS: '150' }, () => manager());
+  await m.app(0.004, 0.004, { speed: 10 });
+  await m.cli('route', 'Padaria Aurora');
+  const rev = (await m.trip()).rev;
+  // The pane spoke the first turn (its step 1), then the screen went off.
+  assert.deepStrictEqual((await m.fix(0.004, 0.0071, { fix: { speed: 10 }, voice: true, rev, spoke: [1, 99, -1, 'x'] })).told, [1], 'only a step of this route counts');
+  await sleep(200);
+  await m.app(0.004, 0.0072, { speed: 10 });
+  await m.app(0.004, 0.0085, { speed: 10 });
+  assert.deepStrictEqual(m.told, [], 'the agent does not repeat it');
+  // The next turn comes with the screen off: the agent is told, and the pane that comes back hears of it.
+  await m.app(0.008, 0.012, { speed: 10 });
+  assert.match(m.told[0].text, /^🧭 GPS: In 450 m, turn right onto Avenida das Marés\. /);
+  const back = await m.fix(0.0081, 0.012, { fix: { speed: 10 }, voice: true, rev, spoke: [1] });
+  assert.deepStrictEqual([back.source, back.told.includes(1), back.told.length >= 2], ['app', true, true]);
+  // What a pane spoke on an older route is not this route's.
+  const other = manager();
+  await other.fix(0.004, 0.004, { fix: { speed: 10 } });
+  await other.cli('route', 'Padaria Aurora');
+  assert.deepStrictEqual((await other.fix(0.004, 0.0041, { fix: { speed: 10 }, rev: 0, spoke: [1] })).told, []);
+});
+test('the app is asked to go on while there is use for it: used not long ago, or a route under way and the user moving; the agent is told once when the following stops', async () => {
+  const m = withEnv({ AIMEROS_GPS_USE_MS: '150', AIMEROS_GPS_IDLE_MS: '500' }, () => manager({ agents: { t7: true } }));
+  assert.strictEqual(await m.app(0.004, 0.004), true, 'just turned on');
+  await sleep(200);
+  assert.strictEqual(await m.app(0.004, 0.004), false, 'no route and nobody looked for a while: the phone may stop');
+  assert.deepStrictEqual(m.told, [], 'nothing was being followed: nothing to say');
+  await m.cli('where');
+  assert.strictEqual(await m.app(0.004, 0.004), true, 'an agent asked where the user is');
+  await m.cli('route', 'Padaria Aurora');
+  await sleep(200);
+  assert.strictEqual(await m.app(0.004, 0.0044), true, 'a route under way, and the user moves');
+  await sleep(200);
+  assert.strictEqual(await m.app(0.004, 0.0048), true);
+  await sleep(550);
+  assert.strictEqual(await m.app(0.004, 0.0048), false, 'standing in one place for long');
+  assert.strictEqual(await m.app(0.004, 0.00481), false, 'a few metres is not a move');
+  assert.deepStrictEqual(m.told.map((t) => t.text.replace(/ \(A turn cue.*$/, '')), ['🧭 GPS: no longer following the way to Padaria Aurora, Avenida das Marés 120, Porto Nulo: the phone has not moved for a while, so its position is not read behind a locked screen any more. It goes on when the GPS pane is opened on the phone.'], 'told once');
+  assert.strictEqual(await m.app(0.004, 0.0056), true, 'the app was opened again and the user moves on');
+  // The pane on screen is use too.
+  await sleep(200);
+  await m.fix(0.004, 0.0056);
+  await m.call('POST', 'clear', { what: 'route' });
+  assert.strictEqual(await m.app(0.004, 0.0056), true);
+  // Arrived: not under way any more, and nothing is said of it.
+  const n = withEnv({ AIMEROS_GPS_USE_MS: '150', AIMEROS_GPS_IDLE_MS: '500' }, () => manager({ agents: { t7: true }, settings: { tell: 'off' } }));
+  await n.app(0.012, 0.0176, { speed: 3 });
+  await n.cli('route', 'Padaria Aurora');
+  await n.app(0.012, 0.018, { speed: 0 });
+  assert.strictEqual((await n.trip()).arrived, true);
+  await sleep(200);
+  assert.strictEqual(await n.app(0.012, 0.018, { speed: 0 }), false);
+  assert.deepStrictEqual(n.told, []);
+});
+test('a pane on another device sees where the phone is from the app\'s fixes', async () => {
+  const m = manager();
+  const desk = await m.watch('v-desk', 'pane-desk');
+  await m.app(0.004, 0.0081, { speed: 12, heading: 91 });
+  const got = desk.got.filter((x) => x.t === 'fix').map((x) => [x.fix.lat, x.fix.lon, x.fix.source]);
+  assert.deepStrictEqual(got, [[0.004, 0.0081, 'app']]);
+  desk.leave();
 });

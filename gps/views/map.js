@@ -1,7 +1,8 @@
 // The GPS view. Leaflet draws the tiles, the route and the markers; everything a hand does is read here, because
 // the map is drawn turned (the way ahead is up) and Leaflet's own dragging does not know of the turn.
 //   - the position comes from the app's page through the bridge (A.position): a sandboxed frame is not given
-//     it by every browser. It is posted to the backend while the pane shows, so an agent can ask where the user is;
+//     it by every browser. It is posted to the backend while the pane shows, so an agent can ask where the user is.
+//     In the iPhone app the app reads it, and sends it to the backend itself also while the screen is locked;
 //   - the trip (destination, route, pins) is the backend's: an agent sets it with a verb, and it comes down a
 //     stream (A.stream('/watch'));
 //   - nothing here asks another server: tiles, searches and routes all go through the backend;
@@ -440,8 +441,13 @@
     if (wait > 0) { clearTimeout(postTimer); postTimer = setTimeout(pump, wait); return; }
     posting = true; pending = false; lastPost = Date.now();
     try {
-      const f = S.fix, r = await A.post('/fix', { pane: A.pane.id, fix: { lat: f.lat, lon: f.lon, accuracy: f.accuracy, heading: S.heading, speed: f.speed, at: f.at }, follow: S.follow, voice: !!(set.speak && S.voice) });
+      // With it: whether the map follows, whether this pane speaks, and the turns it spoke. The answer says
+      // which turns the agent was told (while this pane was dark, the phone's app went on sending the
+      // position), so none is said twice, and where the backend has the position from.
+      const f = S.fix, rev = S.trip.rev, r = await A.post('/fix', { pane: A.pane.id, fix: { lat: f.lat, lon: f.lon, accuracy: f.accuracy, heading: S.heading, speed: f.speed, at: f.at }, follow: S.follow, voice: !!(set.speak && S.voice), rev, spoke: [...cues.far] });
       if (r.rev !== S.trip.rev) refresh();
+      else if (r.rev === rev && Array.isArray(r.told)) for (const i of r.told) cues.far.add(i);
+      if (r.source !== S.source) { S.source = r.source || null; draw(); }
     } catch {}
     posting = false;
     if (pending) pump();
@@ -491,6 +497,10 @@
     sp.hidden = !(v > 0.8);
     if (v > 0.8) sp.textContent = N.fmtSpeed(v, U);
     $('attr').textContent = set.attribution || '';
+    // Where the position comes from, for whoever wonders whether the map goes on in a pocket.
+    const src = $('src'), from = S.fix && !S.remote && !stale ? S.source : null;
+    src.hidden = !from;
+    if (from) src.textContent = from === 'app' ? 'Position: from the app, also with the screen locked' : 'Position: from this page, while it shows';
     drawMe();
     drawCam();
   }
@@ -521,7 +531,7 @@
     else { $('campic').removeAttribute('src'); delete $('campic').dataset.at; }
     if (!cam.want) return;
     // Above the map's credit and the speed, and above a place's card while one is open.
-    const h = stage.clientHeight, tops = [$('attr'), $('speed'), $('card')].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect().top);
+    const h = stage.clientHeight, tops = [$('attr'), $('src'), $('speed'), $('card')].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect().top);
     document.body.style.setProperty('--camb', `${Math.round(h - Math.min(...tops) + 8)}px`);
   }
   async function camSet(on) {
@@ -673,7 +683,7 @@
       route: S.route ? { id: S.route.id, dest: S.route.dest, length: S.route.length, steps: S.route.steps.length, points: S.route.line.length } : null,
       prog: S.prog, arrived: S.trip.arrived, rev: S.trip.rev, pins: S.trip.pins, dest: S.trip.dest, card: S.card, sheet: S.sheet,
       banner: $('banner').hidden ? null : { kind: $('banner').dataset.kind, dist: $('bdist').textContent, text: $('binstr').textContent, then: $('bthen').textContent },
-      status: $('status').hidden ? null : $('status').textContent, wake: S.wake, held: S.held, voice: S.voice, tiles: stage.querySelectorAll('img.leaflet-tile-loaded').length,
+      status: $('status').hidden ? null : $('status').textContent, source: S.source, src: $('src').hidden ? null : $('src').textContent, spoke: [...cues.far], wake: S.wake, held: S.held, voice: S.voice, tiles: stage.querySelectorAll('img.leaflet-tile-loaded').length,
       cam: { want: cam.want, on: cam.on, frame: cam.frame ? { width: cam.frame.width, height: cam.frame.height, at: cam.frame.at } : null, light: $('camview').hidden ? null : $('camtext').textContent },
     }),
   };

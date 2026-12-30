@@ -2,8 +2,9 @@
 //   views/map.*   the pane: the map (Leaflet), the position, the route, the search
 //   views/nav.js  the arithmetic, shared with this file
 //   lib/osm.js    the other servers: tiles, geocoding, routes, places (all asked from here, never by the view)
-// Here: what the pane and the agents share. The view posts the device's position while it is on screen; this
-// keeps the latest one (in memory only: no track is ever written, and nothing of it is logged), the trip (the
+// Here: what the pane and the agents share. The view posts the device's position while it is on screen, and
+// the iPhone app sends it through AimerOS also while the screen is locked (`exports.position`); this keeps
+// the latest one (in memory only: no track is ever written, and nothing of it is logged), the trip (the
 // destination, its route, the pins), and tells the agent of the few things worth saying aloud.
 // The camera: when the user turns it on in the pane, an agent that asks to look (`aimeros gps look`) gets one
 // picture of what it sees. One file in the plugin's data folder, the latest only: the next one replaces it, it
@@ -21,6 +22,15 @@ const OFF_FIXES = 3; // readings in a row off the line before a new route is ask
 const OFF_MS = Number(process.env.AIMEROS_GPS_OFF_MS) || 5000; // …and for at least this long
 const REROUTE_GAP = Number(process.env.AIMEROS_GPS_REROUTE_MS) || 15000; // between two routes asked because of it
 const TELL_GAP = process.env.AIMEROS_GPS_TELL_MS != null ? Number(process.env.AIMEROS_GPS_TELL_MS) : 20 * 1000; // between two turns told to the agent
+// The position has two sources. A pane posts what its page reads, only while it is on screen. The iPhone app
+// reads it itself, also with the screen locked, and AimerOS hands each fix to `exports.position`. While the
+// app's are coming, a pane's own are not the position (they are the same phone, or an older place).
+const APP_FRESH = Number(process.env.AIMEROS_GPS_APP_FRESH_MS) || 15 * 1000;
+const PANE_FRESH = Number(process.env.AIMEROS_GPS_PANE_FRESH_MS) || 5 * 1000; // what a pane said of itself (followed, speaking) holds this long
+// How long the app is asked to go on reading behind the screen: this long after the plugin was last used (a
+// pane on screen, a verb), and, with a route under way, this long after the user last moved.
+const USE_MS = Number(process.env.AIMEROS_GPS_USE_MS) || 20 * 60 * 1000;
+const IDLE_MS = Number(process.env.AIMEROS_GPS_IDLE_MS) || 45 * 60 * 1000;
 const PINS_MAX = 40;
 const LOOK_WAIT = Number(process.env.AIMEROS_GPS_LOOK_MS) || 6000; // how long `look` waits for the pane's picture
 const FRAME_KEEP = Number(process.env.AIMEROS_GPS_FRAME_KEEP_MS) || 60 * 1000; // a picture nobody replaced is deleted after this
@@ -30,7 +40,11 @@ const PAUSED_MAX = 10 * 60 * 1000; // a pane hidden for longer than this has lef
 
 let C = null, O = null;
 const S = {
-  fix: null, // { lat, lon, accuracy, heading, speed, at, got, pane, follow, voice }: memory only
+  fix: null, // { lat, lon, accuracy, heading, speed, at, got, source: 'app' | 'pane', pane, follow, voice }: memory only
+  pane: null, // { id, follow, voice, at }: the pane that last posted, and what it said of itself
+  used: 0, // when a pane on screen or a verb last had use for the position
+  moved: null, // { p, at }: where the user last was some way off the place before, and when: memory only
+  released: false, // the app was told its fixes are no longer needed
   trip: { dest: null, route: null, pins: [], by: null, arrived: false, error: null },
   rev: 0, routing: null, hint: null, progress: null,
   off: 0, offSince: 0, lastReroute: 0,
@@ -67,8 +81,13 @@ function save() {
 }
 // What a pane draws: the route without what is worked out again there.
 const tripView = () => ({ rev: S.rev, dest: S.trip.dest, route: S.trip.route ? { ...S.trip.route, cum: undefined } : null, pins: S.trip.pins, arrived: S.trip.arrived, routing: !!S.routing, error: S.trip.error });
-const fixView = () => (S.fix ? { lat: S.fix.lat, lon: S.fix.lon, accuracy: S.fix.accuracy, heading: S.fix.heading, speed: S.fix.speed, at: S.fix.at, age: Date.now() - S.fix.got, pane: S.fix.pane } : null);
+const fixView = () => (S.fix ? { lat: S.fix.lat, lon: S.fix.lon, accuracy: S.fix.accuracy, heading: S.fix.heading, speed: S.fix.speed, at: S.fix.at, age: Date.now() - S.fix.got, pane: S.fix.pane, source: S.fix.source } : null);
 const push = (msg, but) => { for (const w of S.watchers) if (w.pane !== but && !w.s.closed) w.s.send(msg); };
+// The app's fixes are coming: they are the position, and a pane's are not.
+const appLive = () => !!S.fix && S.fix.source === 'app' && Date.now() - S.fix.got <= APP_FRESH;
+// The turns already said for the route as it is now, by the agent or by a pane's own voice: each side hears
+// of the other's, so no turn is said twice when the screen goes off or comes back.
+const toldView = () => (S.trip.route && !S.trip.arrived ? [...S.told.steps] : []);
 function changed({ focus } = {}) {
   S.rev++;
   save();
@@ -161,9 +180,11 @@ const liveFix = (max = FRESH) => (S.fix && Date.now() - S.fix.got <= max ? S.fix
 // One short line, typed into the conversation of the agent that opened the pane the user is following, or else
 // of the agent whose verb set this route. Rare by design: a turn about a minute ahead, a new route after the
 // user left the old one, the arrival. Never when the user turned it off, and never from a pane nobody follows.
+// They are made here, from whichever fix is the position, so they go on while no pane shows: the phone
+// in a pocket with its screen off, its app sending the fixes.
 const SAY = {
-  en: { left: (d, t, e) => `${d} and ${t} to go, ETA ${e}`, off: (n) => `off the route: a new one to ${n}`, next: 'Next', arrived: (n) => `arrived at ${n}`, hint: ' (A turn cue from the GPS pane: say it to the user in a few words. More: aimeros gps where)' },
-  pt: { left: (d, t, e) => `faltam ${d} e ${t}, chegada ${e}`, off: (n) => `fora da rota: nova rota para ${n}`, next: 'A seguir', arrived: (n) => `chegada a ${n}`, hint: ' (Aviso do painel GPS: diga ao usuário em poucas palavras. Mais: aimeros gps where)' },
+  en: { left: (d, t, e) => `${d} and ${t} to go, ETA ${e}`, off: (n) => `off the route: a new one to ${n}`, next: 'Next', arrived: (n) => `arrived at ${n}`, paused: (n) => `no longer following the way to ${n}: the phone has not moved for a while, so its position is not read behind a locked screen any more. It goes on when the GPS pane is opened on the phone`, hint: ' (A turn cue from the GPS pane: say it to the user in a few words. More: aimeros gps where)' },
+  pt: { left: (d, t, e) => `faltam ${d} e ${t}, chegada ${e}`, off: (n) => `fora da rota: nova rota para ${n}`, next: 'A seguir', arrived: (n) => `chegada a ${n}`, paused: (n) => `parei de acompanhar o caminho para ${n}: o celular não se move há um tempo, então a posição não é mais lida com a tela travada. Volta quando o painel GPS for aberto no celular`, hint: ' (Aviso do painel GPS: diga ao usuário em poucas palavras. Mais: aimeros gps where)' },
 };
 function tell(text) {
   const t = S.trip, pane = S.fix && S.fix.pane;
@@ -190,11 +211,16 @@ function cueTell(p, fix) {
   tell(`${N.cue(r, p, { lang: lang(), units: units() })}. ${cap(leftLine(p))}.`);
 }
 
-// ---------- a fix arrives from the pane ----------
+// ---------- a fix arrives: from the pane that reads it, or from the phone's app ----------
+const num = (v, lo, hi) => { const x = Number(v); return v != null && typeof v !== 'boolean' && v !== '' && Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
+const reading = (f) => ({ ...point(f), accuracy: num(f.accuracy, 0, 1e6), heading: num(f.heading, 0, 360), speed: num(f.speed, 0, 200), at: num(f.at, 0, 1e14) || Date.now(), got: Date.now() });
 function onFix(fix) {
   S.fix = fix;
-  push({ t: 'fix', fix: fixView() }, fix.pane);
+  // A pane does not need its own fix back. The app's go to every pane that listens: on another device they
+  // are where the phone is, and the pane on the phone has them from its own page already.
+  push({ t: 'fix', fix: fixView() }, fix.source === 'pane' ? fix.pane : null);
   const t = S.trip, here = [fix.lat, fix.lon];
+  if (!S.moved || N.dist(S.moved.p, here) > Math.max(30, Math.min(fix.accuracy || 0, 100))) S.moved = { p: here, at: fix.got };
   if (t.dest && !t.route && !S.routing && !t.arrived) { plan(here); return; }
   if (!t.route || t.arrived) return;
   const p = S.progress = N.progress(t.route, fix, S.hint);
@@ -272,12 +298,19 @@ exports.routes = (router, ctx) => {
     return { ok: true };
   });
 
-  // The device's position, from the pane that reads it. Kept in memory, the latest only.
+  S.used = Date.now();
+
+  // The device's position, from the pane that reads it. Kept in memory, the latest only. With it the pane
+  // says whether its map follows the user and whether it speaks the turns itself, and which turns it spoke.
+  // While the phone's app sends the position this one is not taken: what the pane said of itself still is.
   router.post('/fix', ({ body, req }) => {
     fromPane(req);
-    const f = body.fix || {}, p = point(f), n = (v, lo, hi) => { const x = Number(v); return v != null && Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
-    onFix({ ...p, accuracy: n(f.accuracy, 0, 1e6), heading: n(f.heading, 0, 360), speed: n(f.speed, 0, 200), at: n(f.at, 0, 1e14) || Date.now(), got: Date.now(), pane: typeof body.pane === 'string' ? body.pane.slice(0, 80) : null, follow: body.follow === true, voice: body.voice === true });
-    return { rev: S.rev };
+    const fix = reading(body.fix || {}), pane = typeof body.pane === 'string' ? body.pane.slice(0, 80) : null;
+    const me = S.pane = { id: pane, follow: body.follow === true, voice: body.voice === true, at: fix.got };
+    S.used = fix.got;
+    if (body.rev === S.rev && Array.isArray(body.spoke) && S.trip.route) for (const i of body.spoke.slice(0, 200)) if (Number.isInteger(i) && i >= 0 && i < S.trip.route.steps.length) S.told.steps.add(i);
+    if (!appLive()) onFix({ ...fix, source: 'pane', pane, follow: me.follow, voice: me.voice });
+    return { rev: S.rev, source: S.fix.source, told: toldView() };
   });
 
   router.get('/search', async ({ query }) => {
@@ -313,7 +346,9 @@ function pin(p, text, kind = 'pin') {
 }
 
 // ---------- the verbs ----------
-const NO_FIX = 'No position yet. The GPS pane must be open and on screen on the device that moves (aimeros gps open), and the user must have allowed its location.';
+const NO_FIX = 'No position yet. The GPS pane must be open on the device that moves (aimeros gps open), and the user must have allowed its location. In a browser the pane must also be on screen; in the iPhone app it goes on with the screen locked.';
+const SOURCE = { app: "the phone's app, which goes on with the screen locked", pane: 'the GPS pane, only while it is on screen' };
+const STOPPED = { app: 'the phone stopped sending, and starts again when the GPS pane is opened in its app', pane: 'the pane is hidden or the device sleeps' };
 const ageWords = (ms) => (ms < 1500 ? 'now' : ms < 90000 ? `${Math.round(ms / 1000)} s ago` : ms < 5400000 ? `${Math.round(ms / 60000)} min ago` : `${Math.round(ms / 3600000)} h ago`);
 const quick = (p, ms) => Promise.race([p, new Promise((ok) => { const t = setTimeout(() => ok(null), ms); t.unref(); })]).catch(() => null);
 function routeLines(r, p) {
@@ -332,7 +367,8 @@ async function where() {
   if (!f) out.push(NO_FIX);
   else {
     const age = Date.now() - f.got;
-    out.push(`Position: ${N.fmtLatLon(f.lat, f.lon)}${f.accuracy != null ? ` (±${Math.round(f.accuracy)} m)` : ''}, fix ${ageWords(age)}${age > FRESH ? ' (the pane is hidden or the device sleeps: this is where it last was)' : ''}`);
+    out.push(`Position: ${N.fmtLatLon(f.lat, f.lon)}${f.accuracy != null ? ` (±${Math.round(f.accuracy)} m)` : ''}, fix ${ageWords(age)}${age > FRESH ? ` (${STOPPED[f.source]}: this is where it last was)` : ''}`);
+    out.push(`Source: ${SOURCE[f.source]}`);
     const name = await quick(O.reverse(f.lat, f.lon), 6000);
     if (name) out.push(`Near: ${name}`);
     out.push(f.speed != null && f.speed > 0.7 ? `Moving: ${N.fmtSpeed(f.speed, units())}${f.heading != null ? `, heading ${N.compass(f.heading, 'en')} (${Math.round(f.heading)}°)` : ''}` : 'Moving: no (standing still, or the device gives no speed)');
@@ -355,6 +391,7 @@ function nearestTwin(found, here) {
 const FAR = 30000; // metres: a place found by its words this far away is worth a question
 exports.cli = async (verb, { args, who }, ctx) => {
   C = ctx;
+  S.used = Date.now();
   const open = { view: 'map' }, words = args.join(' ').trim();
   switch (verb) {
     case 'open': return { open, out: S.fix ? `Position: ${N.fmtLatLon(S.fix.lat, S.fix.lon)}, fix ${ageWords(Date.now() - S.fix.got)}` : 'The map opens; the position comes once the user allows it on that device.' };
@@ -437,13 +474,39 @@ exports.status = () => {
   const s = set();
   try { osm.server(s.geocodeServer, 'Geocoding server'); osm.server(s.routeServer, 'Routing server'); } catch (e) { return { ok: false, text: e.message }; }
   if (!/\{z\}.*\{x\}.*\{y\}|\{z\}.*\{y\}.*\{x\}/.test(String(s.tileServer))) return { ok: false, text: 'Tile server: an address with {z}, {x} and {y}' };
-  return { ok: true, text: S.fix ? `Ready · position ${ageWords(Date.now() - S.fix.got)}` : 'Ready · no position yet', detail: `The position is read by the pane while it is on screen, and kept in memory only. The camera is off until you turn it on in the pane${S.cam ? ' (it is on now)' : ''}: one picture at a time, when an agent asks to look, deleted when the camera goes off.` };
+  return { ok: true, text: S.fix ? `Ready · position ${ageWords(Date.now() - S.fix.got)}, from ${S.fix.source === 'app' ? "the phone's app" : 'the pane'}` : 'Ready · no position yet', detail: `The position is read by the pane while it is on screen, or by the iPhone app, which goes on with the screen locked while the plugin has use for it. Only the latest is kept, in memory. The camera is off until you turn it on in the pane${S.cam ? ' (it is on now)' : ''}: one picture at a time, when an agent asks to look, deleted when the camera goes off.` };
 };
+
+// ---------- the position from the phone's app ----------
+// AimerOS calls this with each fix the iPhone app sends, because the GPS pane asked for the position on that
+// phone (docs/plugins.md, "The position behind the screen"). It is the position while it comes, whether or
+// not a pane shows: the turns are told from it as from a pane's. A pane on screen still says whether its map
+// follows the user and whether it speaks; with none on screen the user is being guided, and nobody speaks
+// but the agent. The answer is whether the next fix is wanted: false lets the phone stop reading behind a
+// locked screen, and nothing but the user opening the app starts it again.
+exports.position = (f, ctx) => {
+  C = ctx;
+  let fix;
+  try { fix = reading(f || {}); } catch { return wanted(Date.now()); }
+  const me = S.pane && fix.got - S.pane.at <= PANE_FRESH ? S.pane : null;
+  onFix({ ...fix, source: 'app', pane: S.pane ? S.pane.id : null, follow: me ? me.follow : true, voice: me ? me.voice : false });
+  return wanted(fix.got);
+};
+function wanted(now) {
+  const t = S.trip, under = !!(t.dest && !t.arrived);
+  const keep = now - S.used <= USE_MS || (under && !!S.moved && now - S.moved.at <= IDLE_MS);
+  if (keep) S.released = false;
+  else if (!S.released) {
+    S.released = true;
+    if (under && set().tell !== 'off') tell(`${SAY[lang()].paused(t.dest.name)}.`);
+  }
+  return keep;
+}
 
 exports.dispose = () => {
   for (const w of [...S.watchers]) w.s.close();
   S.watchers.clear();
-  S.fix = null;
+  Object.assign(S, { fix: null, pane: null, moved: null, used: 0, released: false });
   if (C) camDrop();
 };
 

@@ -41,7 +41,7 @@ path.gps-acc { stroke: var(--acc); stroke-opacity: .5; stroke-width: 1; fill: va
 .ui { position: absolute; z-index: 20; }
 .ui button { height: auto; min-height: 48px; }
 #banner { top: 8px; left: 8px; right: 8px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 16px; background: var(--acc); color: var(--acc-ink); box-shadow: 0 4px 18px rgba(0, 0, 0, .35); cursor: pointer; }
-#banner[hidden], #status[hidden], #card[hidden], #sheet[hidden], #speed[hidden] { display: none; }
+#banner[hidden], #status[hidden], #card[hidden], #sheet[hidden], #speed[hidden], #src[hidden] { display: none; }
 #banner[data-kind="wait"], #banner[data-kind="bad"] { background: var(--surface); color: var(--fg); border: 1px solid var(--line); }
 #banner[data-kind="arrived"] { background: var(--ok); color: #0c1a10; }
 #barrow svg { width: calc(56px * var(--ts, 1)); height: calc(56px * var(--ts, 1)); stroke-width: 2.4; display: block; }
@@ -76,6 +76,8 @@ body[data-cam="1"] #slist { padding-bottom: calc(150px * var(--ts, 1)); }
 #speed { left: 8px; bottom: calc(86px + 22px * var(--ts, 1)); min-width: 64px; padding: 8px 12px; border-radius: 14px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); font-size: calc(20px * var(--ts, 1)); font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
 #attr { left: 4px; bottom: calc(64px + 22px * var(--ts, 1)); padding: 1px 6px; border-radius: 6px; background: color-mix(in oklab, var(--bg) 70%, transparent); color: var(--fg-2); font-size: 10px; pointer-events: none; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #speed:not([hidden]) ~ #attr { left: 96px; }
+#src { left: 4px; bottom: calc(82px + 22px * var(--ts, 1)); padding: 1px 6px; border-radius: 6px; background: color-mix(in oklab, var(--bg) 70%, transparent); color: var(--fg-2); font-size: 10px; pointer-events: none; max-width: calc(100% - 76px); box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#speed:not([hidden]) ~ #src { left: 96px; max-width: calc(100% - 172px); }
 
 #bottom { left: 8px; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: stretch; }
 #bottom button { display: flex; align-items: center; gap: 10px; border-radius: 16px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 2px 10px rgba(0, 0, 0, .3); padding: 8px 14px; min-height: calc(40px + 16px * var(--ts, 1)); font-size: calc(17px * var(--ts, 1)); }

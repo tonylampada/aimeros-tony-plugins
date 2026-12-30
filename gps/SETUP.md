@@ -3,22 +3,42 @@
 There is no account and no key. With the defaults the plugin uses public OpenStreetMap services run by
 volunteers, which is fine for one person's trips.
 
-## 1. Let the browser read your position
+## 1. Let the map read your position
 
 1. Turn the plugin on, then open the map: the **+** of the panes, **GPS**, or ask an agent ("open the GPS").
 2. The browser asks whether AimerOS may know your location. Allow it. On an iPhone, also check
    **Settings → Privacy & Security → Location Services** is on for the browser you use.
-3. The position is read only while the GPS pane is on screen. Keep that pane in front while you drive; the
-   screen stays on by itself ("Keep the screen on").
+3. In a browser the position is read only while the GPS pane is on screen. Keep that pane in front while you
+   drive; the screen stays on by itself ("Keep the screen on").
 
 AimerOS must be opened over **https** (or on `localhost`): a browser gives no position to a page on plain http.
 
-The native iPhone app does not give the position yet (it has no location permission of its own): use the
-map in Safari, or from the Home Screen icon.
+### In the iPhone app: also with the screen locked
+
+In the native iPhone app the app reads the position, not the page, so the map goes on with the phone in a
+pocket: the screen locked, or another app in front.
+
+1. Open the GPS pane in the app. iOS asks whether AimerOS may use your location: choose **While Using the
+   App**. That is enough; it never asks for "Always".
+2. Set a route (search on the map, or ask the agent) and put the phone away. The agent goes on being told the
+   turns, a new route and the arrival, and says them in a voice call. iOS shows its location mark in the
+   status bar while the position is read.
+3. A small line at the bottom of the map says where the position comes from: "from the app, also with the
+   screen locked", or "from this page, while it shows". `aimeros gps where` says it too ("Source").
+
+The reading stops by itself, so a map you forgot does not empty the battery: when you close the GPS pane;
+with the phone locked, about 20 minutes after the map was last used when no route is under way (arriving
+ends the route), and with a route under way after 45 minutes without moving (the agent is told once that it
+stopped following); and 8 hours after you last had the app open, whatever happens. iOS does not let it start again
+behind a locked screen: open the app with the GPS pane, and it goes on.
+
+It needs a version of the app that reads the position (the map's line says "from this page" with an older
+one, and then it works as in a browser: only while the pane is on screen).
 
 ## 2. What leaves this machine, and to whom
 
-Your position is posted by the pane to your own AimerOS server, which keeps only the latest one, in memory.
+Your position is posted by the pane, or sent by the iPhone app, to your own AimerOS server, which keeps
+only the latest one, in memory.
 No track is recorded and nothing of it is written to the log. The destination and the pins are kept in the
 plugin's data folder until you clear them.
 

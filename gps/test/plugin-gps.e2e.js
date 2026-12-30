@@ -137,6 +137,7 @@ test('the pane shows where the device is: asked of the app, drawn on tiles that 
   assert.deepStrictEqual([s.zoom, s.follow, s.route, s.banner, s.status, s.night], [16, true, null, null, null, true]);
   assert.ok(await shown('[data-me] > *'), 'the mark of the device');
   assert.strictEqual(await text('#attr'), '© OpenStreetMap contributors');
+  await until(async () => (await st()).src === 'Position: from this page, while it shows', 'the pane says where its position comes from');
   assert.strictEqual(await text('#findt'), 'Where to?');
   // Tiles: asked of the plugin's backend, which asks the tile server under its own name.
   await until(async () => (await st()).tiles >= 6, 'tiles are drawn');
@@ -208,7 +209,7 @@ test('a place held under the pointer gets its name and a card; a search finds pl
 
 test('the agent asks where the user is, and sets a route: the line, the next turn, the time, the list of turns', async () => {
   const where = await cli('gps', 'where');
-  assert.match(where, /^Position: 0\.00400, 0\.00980 \(±8 m\), fix (now|\d+ s ago)\nNear: Avenida Atlântica \d+, Porto Nulo\n/);
+  assert.match(where, /^Position: 0\.00400, 0\.00980 \(±8 m\), fix (now|\d+ s ago)\nSource: the GPS pane, only while it is on screen\nNear: Avenida Atlântica \d+, Porto Nulo\n/);
   assert.match(where, /\nRoute: none\nPins: 1\) Mercado Girassol, /);
   const out = await cli('gps', 'route', 'Padaria', 'Aurora');
   assert.match(out, /^Destination: Padaria Aurora, Avenida das Marés 120, Porto Nulo \(0\.01200, 0\.01800\)\nRoute: to Padaria Aurora, Avenida das Marés 120, Porto Nulo · 1\.8 km, 3 min left · ETA \d\d:\d\d · by car\nNext: in 450 m, turn left onto Rua Oito\nThen: in 1\.4 km, turn right onto Avenida das Marés/);

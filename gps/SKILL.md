@@ -4,9 +4,10 @@ description: A map in a pane that shows where the user is and guides them along 
 
 # GPS: the user's map, position and route
 
-The user has a map open in a pane, often on a phone on a car mount, and talks to you while moving. The pane reads
-the device's position and draws the route. You see what it sees and you set the route, with these commands. When
-the user turns the pane's camera on, you can also see what is in front of them.
+The user has a map open in a pane, often on a phone on a car mount or in a pocket, and talks to you while
+moving. The pane reads the device's position and draws the route; in the iPhone app the app reads it, and goes
+on with the screen locked. You see what it sees and you set the route, with these commands. When the user
+turns the pane's camera on, you can also see what is in front of them.
 
 ```sh
 aimeros gps open                          # open the map beside the conversation
@@ -49,8 +50,8 @@ aimeros gps clear [route | pins]          # take the route and the pins away
 
 ## The lines that start with 🧭 GPS
 
-While the user follows the map, the pane tells you the few things worth saying, as a message typed into this
-conversation:
+While the user follows the map, the plugin tells you the few things worth saying, as a message typed into this
+conversation. In the iPhone app they keep coming with the phone's screen locked:
 
 ```
 🧭 GPS: In 800 m, turn left onto Rua das Laranjeiras. 3.2 km and 7 min to go, ETA 14:32.
@@ -73,6 +74,11 @@ conversation:
   what the user asked.
 - Keep answers short and spoken: no tables, no links, no coordinates read aloud. Distances as the map says
   them ("3.2 km", "7 minutes").
-- You cannot turn the plugin on, and you cannot give the position yourself: it comes from the pane, on the
-  device that moves, while that pane is on screen. When `where` says there is no position, tell the user to
-  open the GPS pane on their phone and allow its location.
+- You cannot turn the plugin on, and you cannot give the position yourself: it comes from the device that
+  moves. `where` says from where ("Source"): the GPS pane, only while that pane is on screen, or the phone's
+  app, which goes on with the screen locked. When `where` says there is no position, or that the phone
+  stopped sending, tell the user to open the GPS pane on their phone and allow its location: nothing else
+  starts it again.
+- A line that says you are no longer following the way means the phone stood still for long and stopped
+  reading its position behind the locked screen. Tell the user in a few words that the guidance stopped and
+  goes on when they open the map on the phone.
