@@ -1,9 +1,9 @@
 {
   "id": "gps",
   "name": "GPS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "icon": "nav",
-  "description": "A map you drive by while talking to the agent: your position, a route with turn-by-turn, search, pins. The agent sees where you are and sets the route.",
+  "description": "A map you drive by while talking to the agent: your position, a route with turn-by-turn, search, pins. The agent sees where you are and sets the route, and, when you turn the camera on, what you see.",
   "help": "SETUP.md",
   "settings": {
     "profile": { "type": "select", "label": "Travel by", "options": [{ "value": "car", "label": "Car" }, { "value": "bike", "label": "Bicycle" }, { "value": "foot", "label": "On foot" }], "default": "car", "description": "What the routing server plans for. A server that has only cars plans for a car whatever is chosen here." },
@@ -28,13 +28,14 @@
   },
   "contributes": {
     "views": {
-      "map": { "title": "GPS", "icon": "nav", "launcher": true, "description": "The map: where you are, the route, the next turn", "permissions": ["geolocation", "wake-lock", "speech"] }
+      "map": { "title": "GPS", "icon": "nav", "launcher": true, "description": "The map: where you are, the route, the next turn", "permissions": ["geolocation", "wake-lock", "speech", "camera"] }
     },
     "backend": "backend.js",
     "cli": {
       "verbs": {
         "open": { "usage": "aimeros gps open", "description": "Open the map beside the conversation" },
         "where": { "usage": "aimeros gps where", "description": "Where the user is: position, address, speed, heading, the route, the next turn, the ETA" },
+        "look": { "usage": "aimeros gps look", "description": "What the camera of the user's device sees now, as a picture file to read, with where it was taken. Only while the user has the camera on" },
         "route": { "usage": "aimeros gps route <destination | lat,lon>", "description": "Set the destination: the route is drawn in the pane" },
         "near": { "usage": "aimeros gps near \"<what>\"", "description": "Places near the position, or along the route when there is one, as numbered pins" },
         "pin": { "usage": "aimeros gps pin <lat,lon> \"<label>\"", "description": "Put a pin on the map" },

@@ -5,6 +5,9 @@
 // Here: what the pane and the agents share. The view posts the device's position while it is on screen; this
 // keeps the latest one (in memory only: no track is ever written, and nothing of it is logged), the trip (the
 // destination, its route, the pins), and tells the agent of the few things worth saying aloud.
+// The camera: when the user turns it on in the pane, an agent that asks to look (`aimeros gps look`) gets one
+// picture of what it sees. One file in the plugin's data folder, the latest only: the next one replaces it, it
+// is deleted when the camera goes off, and it goes nowhere but to the agent that reads it. No trip is filmed.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -19,6 +22,11 @@ const OFF_MS = Number(process.env.AIMEROS_GPS_OFF_MS) || 5000; // …and for at 
 const REROUTE_GAP = Number(process.env.AIMEROS_GPS_REROUTE_MS) || 15000; // between two routes asked because of it
 const TELL_GAP = process.env.AIMEROS_GPS_TELL_MS != null ? Number(process.env.AIMEROS_GPS_TELL_MS) : 20 * 1000; // between two turns told to the agent
 const PINS_MAX = 40;
+const LOOK_WAIT = Number(process.env.AIMEROS_GPS_LOOK_MS) || 6000; // how long `look` waits for the pane's picture
+const FRAME_KEEP = Number(process.env.AIMEROS_GPS_FRAME_KEEP_MS) || 60 * 1000; // a picture nobody replaced is deleted after this
+const FRAME_MAX = 1024 * 1024; // bytes of one picture
+const CAM_GRACE = Number(process.env.AIMEROS_GPS_CAM_GRACE_MS) || 10 * 1000; // a pane that went away may come back (a tunnel) before its camera counts as off
+const PAUSED_MAX = 10 * 60 * 1000; // a pane hidden for longer than this has left: its camera counts as off
 
 let C = null, O = null;
 const S = {
@@ -28,6 +36,8 @@ const S = {
   off: 0, offSince: 0, lastReroute: 0,
   told: { steps: new Set(), last: 0, first: true, rerouted: 0 },
   watchers: new Set(),
+  cam: null, // { view, pane, paused, pausedAt, frame: { n, got, taken, width, height, bytes } | null }: the camera the user turned on
+  lookers: new Set(), // the `look`s waiting for a picture
 };
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const set = () => C.settings();
@@ -63,6 +73,58 @@ function changed({ focus } = {}) {
   S.rev++;
   save();
   push({ t: 'trip', trip: tripView(), focus: focus || null });
+}
+
+// ---------- the camera: one picture, the latest ----------
+const frameFile = () => path.join(C.dataDir, 'look.jpg');
+let frameTimer = null, goneTimer = null, frames = 0; // `frames` counts the pictures kept: a look takes only one that came after it asked
+const answer = (v) => { for (const l of [...S.lookers]) { S.lookers.delete(l); clearTimeout(l.timer); l.ok(v); } };
+// The picture is deleted: the camera went off or behind another pane, or nobody replaced it for a while.
+function camForget() {
+  clearTimeout(frameTimer);
+  if (S.cam) S.cam.frame = null;
+  for (const f of [frameFile(), frameFile() + '.new']) { try { fs.rmSync(f, { force: true }); } catch {} }
+}
+function camDrop() {
+  clearTimeout(goneTimer);
+  camForget();
+  S.cam = null;
+  answer(false);
+}
+function keepFrame(buf, { width, height, age }) {
+  const file = frameFile(), now = Date.now();
+  fs.writeFileSync(file + '.new', buf, { mode: 0o600 });
+  fs.renameSync(file + '.new', file); // whoever reads it reads a whole picture
+  S.cam.frame = { n: ++frames, got: now, taken: now - age, width, height, bytes: buf.length };
+  clearTimeout(frameTimer);
+  frameTimer = setTimeout(camForget, FRAME_KEEP);
+  frameTimer.unref();
+  answer(true);
+}
+// The pane that holds the camera stopped listening: its page was closed, or the device lost the network for
+// a moment. It is given a little time to come back.
+function camGone(view) {
+  clearTimeout(goneTimer);
+  goneTimer = setTimeout(() => { if (S.cam && S.cam.view === view && !S.cam.paused && ![...S.watchers].some((w) => w.view === view)) camDrop(); }, CAM_GRACE);
+  goneTimer.unref();
+}
+const CAM_OFF = 'The camera is off. Only the user turns it on: the camera button on the map, in the GPS pane of the device that moves. Ask them to, if seeing the way would help; you cannot.';
+const CAM_HIDDEN = 'The camera is on, but the GPS pane is not on screen on that device, so it sees nothing now. It looks again by itself when the user is back on the map.';
+// → the picture an agent asked for: the pane is told to send what the camera sees now, and is waited for.
+async function look() {
+  let c = S.cam;
+  if (c && c.paused && Date.now() - c.pausedAt > PAUSED_MAX) { camDrop(); c = null; }
+  if (!c) throw fail(409, CAM_OFF);
+  if (c.paused) throw fail(409, CAM_HIDDEN);
+  const before = frames;
+  const got = new Promise((ok) => { const l = { ok }; l.timer = setTimeout(() => { S.lookers.delete(l); ok(null); }, LOOK_WAIT); S.lookers.add(l); });
+  for (const w of S.watchers) if (w.view === c.view && !w.s.closed) w.s.send({ t: 'look' });
+  await got;
+  if (S.cam !== c) throw fail(409, S.cam && S.cam.paused ? CAM_HIDDEN : `The camera went off before a picture came. ${CAM_OFF}`);
+  if (c.paused) throw fail(409, CAM_HIDDEN);
+  const f = c.frame;
+  if (!f || f.n <= before) throw fail(409, `No picture came from the pane in ${Math.round(LOOK_WAIT / 1000)} s: the device sleeps, its connection is slow, or it is in a call that holds the camera's picture still. ${f ? `The last picture was taken ${ageWords(Date.now() - f.taken)}: too old to answer from.` : 'There is none yet.'} Try again in a moment.`);
+  return f;
 }
 
 // ---------- the route ----------
@@ -162,6 +224,7 @@ exports.routes = (router, ctx) => {
   C = ctx;
   O = osm.create(ctx, { version: VERSION, pace: process.env.AIMEROS_GPS_PACE_MS != null ? Number(process.env.AIMEROS_GPS_PACE_MS) : 1100 });
   load();
+  camForget(); // a picture left by a server that stopped with the camera on
 
   // A map tile, by way of this server: the view never asks a tile server itself.
   router.get('/tile/:z/:x/:y', async ({ params, res }) => {
@@ -175,11 +238,38 @@ exports.routes = (router, ctx) => {
   // device posted.
   router.post('/watch', ({ body, req, res }) => {
     fromPane(req);
-    const w = { s: ctx.stream(res), pane: typeof body.pane === 'string' ? body.pane : null };
+    const w = { s: ctx.stream(res), pane: typeof body.pane === 'string' ? body.pane : null, view: label(body.view, 40) || null };
     S.watchers.add(w);
-    w.s.onClose(() => S.watchers.delete(w));
+    w.s.onClose(() => { S.watchers.delete(w); if (S.cam && w.view && S.cam.view === w.view) camGone(w.view); });
     w.s.send({ t: 'trip', trip: tripView(), focus: null });
     if (S.fix && S.fix.pane !== w.pane) w.s.send({ t: 'fix', fix: fixView() });
+    if (S.lookers.size && S.cam && S.cam.view === w.view) w.s.send({ t: 'look' }); // it came back while an agent waits for a picture
+  });
+
+  // The camera, as the pane that has it says: on (the user's tap), behind another pane (`paused`: the app
+  // closed it, and opens it again when the pane shows), or off. `view` is one open page of the pane: the same
+  // pane on another device is another page, and cannot turn this one's camera off.
+  router.post('/camera', ({ body, req }) => {
+    fromPane(req);
+    const view = label(body.view, 40);
+    if (!view) throw fail(400, 'need view');
+    if (body.on !== true) { if (S.cam && S.cam.view === view) camDrop(); return { on: false }; }
+    if (!S.cam || S.cam.view !== view) { camDrop(); S.cam = { view, pane: label(body.pane, 80) || null, paused: false, pausedAt: 0, frame: null }; }
+    const paused = body.paused === true;
+    if (paused && !S.cam.paused) { S.cam.pausedAt = Date.now(); camForget(); answer(false); }
+    S.cam.paused = paused;
+    return { on: true, paused };
+  });
+  // One picture from that camera, sent when an agent asked to look. It replaces the one before.
+  router.post('/frame', ({ body, req }) => {
+    fromPane(req);
+    if (!S.cam || S.cam.view !== body.view || S.cam.paused) throw fail(409, 'the camera is not on');
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(typeof body.jpeg === 'string' ? body.jpeg : '');
+    const buf = m ? Buffer.from(m[1], 'base64') : null, n = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x) : null; };
+    const width = n(body.width, 1, 10000), height = n(body.height, 1, 10000);
+    if (!buf || buf.length < 100 || buf.length > FRAME_MAX || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff || !width || !height) throw fail(400, 'need a JPEG (a data: address), with its width and height');
+    keepFrame(buf, { width, height, age: n(body.age, 0, 60000) || 0 });
+    return { ok: true };
   });
 
   // The device's position, from the pane that reads it. Kept in memory, the latest only.
@@ -251,6 +341,7 @@ async function where() {
   else if (t.route) out.push(...routeLines(t.route, f && Date.now() - f.got <= USABLE ? N.progress(t.route, f, S.hint) : null));
   else if (t.dest) out.push(S.routing ? `Route: to ${t.dest.name}, being worked out` : t.error ? `Route: to ${t.dest.name}, not found: ${t.error}` : `Route: to ${t.dest.name}, waiting for the position`);
   else out.push('Route: none');
+  if (S.cam && !S.cam.paused) out.push('Camera: on (aimeros gps look gives a picture of what it sees)');
   if (t.pins.length) out.push(`Pins: ${t.pins.map((p, i) => `${i + 1}) ${p.label} (${N.fmtLatLon(p.lat, p.lon)})${f ? ` ${N.fmtDist(N.dist([f.lat, f.lon], [p.lat, p.lon]), units(), lang())} away` : ''}`).join('; ')}`);
   return out;
 }
@@ -268,6 +359,14 @@ exports.cli = async (verb, { args, who }, ctx) => {
   switch (verb) {
     case 'open': return { open, out: S.fix ? `Position: ${N.fmtLatLon(S.fix.lat, S.fix.lon)}, fix ${ageWords(Date.now() - S.fix.got)}` : 'The map opens; the position comes once the user allows it on that device.' };
     case 'where': return { out: await where() };
+    case 'look': {
+      const f = await look();
+      return { out: [
+        `Picture: ${frameFile()} (${f.width}×${f.height}, taken ${ageWords(Date.now() - f.taken)} by the camera of the device the map is on)`,
+        'Read that file to see it. It is the latest picture only: the next look replaces it, and it is deleted when the camera goes off.',
+        ...(await where()).filter((l) => !l.startsWith('Camera: ')),
+      ] };
+    }
     case 'route': {
       if (!words) throw ctx.fail(400, 'aimeros gps route <destination | lat,lon>\n  e.g. aimeros gps route "Rua das Flores 100, Vila Aurora"   or   aimeros gps route -0.0123,0.0456');
       const f = liveFix(USABLE), ll = N.parseLatLon(words), out = [];
@@ -338,13 +437,14 @@ exports.status = () => {
   const s = set();
   try { osm.server(s.geocodeServer, 'Geocoding server'); osm.server(s.routeServer, 'Routing server'); } catch (e) { return { ok: false, text: e.message }; }
   if (!/\{z\}.*\{x\}.*\{y\}|\{z\}.*\{y\}.*\{x\}/.test(String(s.tileServer))) return { ok: false, text: 'Tile server: an address with {z}, {x} and {y}' };
-  return { ok: true, text: S.fix ? `Ready · position ${ageWords(Date.now() - S.fix.got)}` : 'Ready · no position yet', detail: 'The position is read by the pane while it is on screen, and kept in memory only.' };
+  return { ok: true, text: S.fix ? `Ready · position ${ageWords(Date.now() - S.fix.got)}` : 'Ready · no position yet', detail: `The position is read by the pane while it is on screen, and kept in memory only. The camera is off until you turn it on in the pane${S.cam ? ' (it is on now)' : ''}: one picture at a time, when an agent asks to look, deleted when the camera goes off.` };
 };
 
 exports.dispose = () => {
   for (const w of [...S.watchers]) w.s.close();
   S.watchers.clear();
   S.fix = null;
+  if (C) camDrop();
 };
 
 // For the tests: what is held.

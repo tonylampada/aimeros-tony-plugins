@@ -5,7 +5,8 @@
 //
 // Nothing here is real: the device's position is Chrome's stand-in for one (Playwright's geolocation), the
 // town is made up and stands in the open sea (test/fixtures/fake-osm.js), and the tile, geocoding,
-// routing and places servers are that fixture. No test reaches a public server.
+// routing and places servers are that fixture. No test reaches a public server. The camera is Chrome's
+// stand-in for one too: a moving test card, given without a question.
 //
 //   AIMEROS_REPO=~/repos/aimeros node --test --test-concurrency=1 test/plugin-gps.e2e.js
 //   GPS_SHOTS=<folder>    also saves screenshots there
@@ -24,6 +25,7 @@ const BIN = path.join(REPO, 'bin', 'aimeros');
 const HEARD = path.join(os.tmpdir(), `am-gps-e2e-${process.pid}.txt`);
 const STANDIN = path.join(REPO, 'test', 'fixtures', 'plugins', 'claude');
 const SHOTS = process.env.GPS_SHOTS;
+const FAKE_CAMERA = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
 let t, page, agent, osm, S;
 const asked = []; // what the browser itself asked of the stand-in servers: nothing, ever
 const cli = (...args) => new Promise((ok, no) => {
@@ -83,7 +85,7 @@ test.before(async () => {
   // Read by the plugin's backend when the server loads it: no pause between calls to the stand-in servers, and
   // a new route as soon as three readings in a row are off the old one.
   Object.assign(process.env, { AIMEROS_GPS_PACE_MS: '0', AIMEROS_GPS_OFF_MS: '1', AIMEROS_GPS_REROUTE_MS: '1', AIMEROS_GPS_TELL_MS: '0' });
-  t = await open({ spaces: [{ name: '🚗 Drive', tabs: 1, argv: [process.execPath, STANDIN, HEARD] }] });
+  t = await open({ spaces: [{ name: '🚗 Drive', tabs: 1, argv: [process.execPath, STANDIN, HEARD] }], args: FAKE_CAMERA });
   page = t.page; S = t.spaces[0].id;
   agent = t.spaces[0].tabs[0].terminal;
   page.on('request', (r) => { if (r.url().startsWith(osm.url)) asked.push(r.url()); });
@@ -345,6 +347,64 @@ test('near and pin: the agent\'s finds are numbered pins, a pin of its own has i
   await until(async () => (await frame().locator('[data-pin]').count()) === 0, 'the map is clean');
 });
 
+// ---------- the camera ----------
+const lookFile = () => path.join(t.env.AIMEROS_STATE, 'plugins', 'gps', 'look.jpg');
+const camVideo = (p = page) => p.evaluate(() => !!document.querySelector('body > video'));
+const camOn = (p = page) => until(async () => { const c = (await st(p)).cam; return c.on && c.frame && c.light === 'Camera on'; }, 'the camera is on, with a picture');
+test('the camera: off until the user taps it; then the agent looks, and gets one picture of now and where it was taken', async () => {
+  const sent = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && /\/api\/plugins\/gps\/frame$/.test(new URL(r.url()).pathname)) sent.push(r.postData().length); });
+  // Off, each time the pane loads: nothing of the camera is asked, and an agent that looks is told so.
+  assert.deepStrictEqual((await st()).cam, { want: false, on: false, frame: null, light: null });
+  assert.deepStrictEqual([await shown('#cam'), await frame().locator('#cam').getAttribute('aria-pressed'), await shown('#camview'), await camVideo()], [true, 'false', false, false]);
+  await assert.rejects(cli('gps', 'look'), /The camera is off\. Only the user turns it on: the camera button on the map/);
+  assert.ok(!/Camera:/.test(await cli('gps', 'where')));
+  // One tap: the button is lit, and what the camera sees is on the map with a mark that says it is on.
+  await frame().locator('#cam').click();
+  await camOn();
+  assert.deepStrictEqual([await frame().locator('#cam').getAttribute('aria-pressed'), await shown('#camview'), await text('#camtext'), await camVideo()], ['true', true, 'Camera on', true]);
+  await until(() => frame().locator('#campic').evaluate((e) => e.naturalWidth > 0), 'the small picture is drawn');
+  const box = await frame().locator('body').evaluate(() => { const r = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; }; return { w: innerWidth, h: innerHeight, view: r('camview'), bottom: r('bottom') }; });
+  assert.ok(box.view.l >= 0 && box.view.t >= 0 && box.view.r <= box.w && box.view.b <= box.bottom.t, `on the map, clear of the buttons: ${JSON.stringify(box)}`);
+  await shot('desk-10-camera');
+  // Nothing goes up by itself: the pictures stay in the pane until an agent asks to look.
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepStrictEqual([sent.length, fs.existsSync(lookFile())], [0, false]);
+  assert.match(await cli('gps', 'where'), /\nCamera: on \(aimeros gps look gives a picture of what it sees\)/);
+  // The agent looks: one picture goes up, and the answer is its file and where it was taken.
+  const out = (await cli('gps', 'look')).split('\n');
+  const m = /^Picture: (.+) \((\d+)×(\d+), taken (now|\d s ago) by the camera of the device the map is on\)$/.exec(out[0]);
+  assert.ok(m, out[0]);
+  assert.strictEqual(m[1], lookFile());
+  assert.ok(Math.max(Number(m[2]), Number(m[3])) <= 1280 && Math.min(Number(m[2]), Number(m[3])) >= 100, out[0]);
+  assert.match(out[1], /^Read that file to see it\./);
+  assert.match(out[2], /^Position: 0\.\d+, 0\.\d+ \(±8 m\), fix /);
+  assert.ok(out.some((l) => l.startsWith('Route: ')) && !out.some((l) => l.startsWith('Camera: ')), out.join(' | '));
+  const pic = fs.readFileSync(lookFile());
+  assert.deepStrictEqual([[...pic.subarray(0, 3)], fs.statSync(lookFile()).mode & 0o777, sent.length], [[0xff, 0xd8, 0xff], 0o600, 1], 'a JPEG, the owner\'s alone, sent once');
+  assert.ok(pic.length > 2000 && pic.length < 1024 * 1024, `${pic.length} bytes`);
+  // Another pane in front: the app closes the camera, the picture is deleted, and a look says why.
+  await t.api('/api/pane/open', { space: S, target: 'plugin:probe/plain' });
+  await until(async () => !(await camVideo()) && !fs.existsSync(lookFile()), 'the camera is closed and the picture deleted');
+  await until(() => cli('gps', 'look').then(() => false, (e) => /The camera is on, but the GPS pane is not on screen on that device/.test(e.message)), 'a look says the pane is hidden');
+  // Back in front: on again by itself, since the user had not turned it off.
+  await t.api('/api/pane/open', { space: S, target: 'plugin:gps/map' });
+  await camOn();
+  assert.match(await cli('gps', 'look'), /^Picture: .+look\.jpg \(/);
+  assert.deepStrictEqual([sent.length, fs.existsSync(lookFile())], [2, true]);
+  // One tap on the small picture: off. The camera is let go and the picture is deleted.
+  await frame().locator('#camview').click();
+  await until(async () => !(await st()).cam.want && !(await camVideo()) && !fs.existsSync(lookFile()), 'off, and nothing left');
+  assert.deepStrictEqual([await frame().locator('#cam').getAttribute('aria-pressed'), await shown('#camview')], ['false', false]);
+  await assert.rejects(cli('gps', 'look'), /The camera is off\./);
+  // The browser says no: the button stays off, and nothing claims to be on.
+  await page.evaluate(() => { window.__gum = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError')); });
+  await frame().locator('#cam').click();
+  await until(() => page.locator('.toast').filter({ hasText: 'The camera is not allowed for this site' }).count(), 'the user is told');
+  assert.deepStrictEqual([(await st()).cam.want, await frame().locator('#cam').getAttribute('aria-pressed'), await shown('#camview')], [false, 'false', false]);
+  await page.evaluate(() => { navigator.mediaDevices.getUserMedia = window.__gum; });
+});
+
 test('the position is read only for a view that asked, and only while its pane shows', async () => {
   await frame().locator('#follow').click();
   await until(async () => (await st()).held === true, 'the map follows, so the screen is held');
@@ -413,6 +473,26 @@ test('on a phone: the turn in large type, the buttons a thumb can hit, nothing o
   assert.ok(li >= 48, 'a row a thumb can hit');
   await shot('phone-2-turns', p);
   await frame(p).locator('#sx').click();
+  // The camera, on the phone: a button a thumb can hit, the small picture clear of everything else, and its
+  // mark still on top while the list of turns covers the map.
+  await frame(p).locator('#cam').click();
+  await camOn(p);
+  const cm = await frame(p).locator('body').evaluate(() => {
+    const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+    return { w: innerWidth, cam: box('cam'), view: box('camview'), banner: box('banner'), bottom: box('bottom'), side: box('side') };
+  });
+  assert.ok(cm.cam.w >= 48 && cm.cam.h >= 48 && cm.cam.t >= cm.banner.b, `the camera button: ${JSON.stringify(cm.cam)}`);
+  assert.ok(cm.view.l >= 0 && cm.view.t >= cm.banner.b && cm.view.b <= cm.bottom.t && cm.view.r <= cm.side.l, `the small picture is clear of the banner and the buttons: ${JSON.stringify(cm)}`);
+  await shot('phone-2b-camera', p);
+  await frame(p).locator('#trip').click();
+  await until(async () => (await st(p)).sheet === 'steps', 'the list of turns over the map');
+  assert.ok(await frame(p).locator('#camview').evaluate((e) => { const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!top && e.contains(top); }), 'the mark of the camera stays on top');
+  await frame(p).locator('#sx').click();
+  // It is this phone's camera: the same pane on the desk is not on, and the agent sees what the phone sees.
+  assert.strictEqual((await st()).cam.want, false);
+  assert.match(await cli('gps', 'look'), /^Picture: .+look\.jpg \(\d+×\d+, taken /);
+  await frame(p).locator('#camview').click();
+  await until(async () => !(await st(p)).cam.want && !fs.existsSync(lookFile()), 'off from the phone, and the picture deleted');
   await frame(p).locator('#end').click();
   await until(async () => !(await st(p)).dest, 'the route ends from the phone');
   await until(async () => !(await st()).dest, 'and on the desk, which is told');
@@ -424,7 +504,7 @@ test('Settings → Plugins says what the view may use of the device, and how to 
   await page.evaluate(() => AM.emit('settings.open', { section: 'plugins' }));
   await page.click('#plugins .prow[data-plugin="gps"] .pgo');
   await page.waitForSelector('#plugins .pcard[data-plugin="gps"]');
-  assert.strictEqual(await page.locator('#plugins .pcard[data-plugin="gps"] .pview .pkind').textContent(), "In the + of the panes · Reads the device's location · Keeps the screen on · Speaks with AimerOS's voice");
+  assert.strictEqual(await page.locator('#plugins .pcard[data-plugin="gps"] .pview .pkind').textContent(), "In the + of the panes · Reads the device's location · Keeps the screen on · Speaks with AimerOS's voice · Sees through the device's camera");
   assert.match(await page.locator('#plugins .pcard[data-plugin="gps"]').textContent(), /How to set this up/);
   assert.match(await page.locator('#plugins .pcard[data-plugin="gps"]').textContent(), /Ready · position /, 'the status says the position is known, not where');
   await shot('desk-12-settings');

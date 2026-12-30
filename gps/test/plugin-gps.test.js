@@ -26,27 +26,30 @@ test.before(async () => {
   osm = await fake.start();
   // Read by the backend when it loads: no pause between calls, and a new route as soon as the user is off the old one.
   Object.assign(process.env, { AIMEROS_GPS_PACE_MS: '0', AIMEROS_GPS_OFF_MS: '1', AIMEROS_GPS_REROUTE_MS: '1', AIMEROS_GPS_TELL_MS: '0' });
+  // The camera: a look waits 0.4 s for the pane's picture, a pane that went away has 0.2 s to come back, and a
+  // picture nobody replaced is deleted after 0.8 s.
+  Object.assign(process.env, { AIMEROS_GPS_LOOK_MS: '400', AIMEROS_GPS_CAM_GRACE_MS: '200', AIMEROS_GPS_FRAME_KEEP_MS: '800' });
 });
 test.after(async () => { for (const P of managers) P.close(); await osm.stop(); for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
 
 // ---------- the manifest ----------
-test('the manifest holds: one view in the launcher that asks for the position, the screen and the voice; six verbs', () => {
+test('the manifest holds: one view in the launcher that asks for the position, the screen, the voice and the camera; seven verbs', () => {
   const { manifest: m, errors } = plugins.validate(JSON.parse(fs.readFileSync(path.join(GPS, 'plugin.json'), 'utf8')), GPS);
   assert.deepStrictEqual(errors, []);
-  assert.deepStrictEqual(m.views.map, { title: 'GPS', entry: 'map.html', icon: 'nav', description: 'The map: where you are, the route, the next turn', file: false, launcher: true, permissions: ['geolocation', 'wake-lock', 'speech'] });
-  assert.deepStrictEqual(Object.keys(m.cli.verbs), ['open', 'where', 'route', 'near', 'pin', 'clear']);
+  assert.deepStrictEqual(m.views.map, { title: 'GPS', entry: 'map.html', icon: 'nav', description: 'The map: where you are, the route, the next turn', file: false, launcher: true, permissions: ['geolocation', 'wake-lock', 'speech', 'camera'] });
+  assert.deepStrictEqual(Object.keys(m.cli.verbs), ['open', 'where', 'look', 'route', 'near', 'pin', 'clear']);
   assert.strictEqual(m.cli.command, 'gps');
   assert.strictEqual(m.help, 'SETUP.md');
   for (const k of ['tileServer', 'geocodeServer', 'routeServer', 'poiServer', 'profile', 'tell', 'speak', 'keepAwake', 'contact']) assert.ok(m.settings[k], k);
   assert.strictEqual(m.settings.contact.default, '', 'nothing of the user is sent unless they say so');
   assert.strictEqual(m.settings.speak.default, false);
 });
-test('views.<name>.permissions: geolocation, wake-lock and speech are known names; anything else is still refused', () => {
+test('views.<name>.permissions: geolocation, wake-lock, speech and camera are known names; anything else is still refused', () => {
   const withP = (permissions) => plugins.validate({ id: 'p', contributes: { views: { v: { entry: 'v.html', permissions } } } });
-  for (const ok of [['geolocation'], ['wake-lock'], ['speech'], ['motion', 'geolocation', 'wake-lock', 'speech']]) assert.deepStrictEqual(withP(ok).manifest.views.v.permissions, ok);
-  for (const wrong of [['location'], ['geolocation', 'camera'], ['wakelock'], ['screen-wake-lock']]) {
+  for (const ok of [['geolocation'], ['wake-lock'], ['speech'], ['camera'], ['motion', 'geolocation', 'wake-lock', 'speech', 'camera']]) assert.deepStrictEqual(withP(ok).manifest.views.v.permissions, ok);
+  for (const wrong of [['location'], ['geolocation', 'microphone'], ['wakelock'], ['screen-wake-lock']]) {
     const r = withP(wrong);
-    assert.match(r.errors.join(' | '), /views\.v\.permissions: a list of "motion", "geolocation", "wake-lock", "speech", not /, JSON.stringify(wrong));
+    assert.match(r.errors.join(' | '), /views\.v\.permissions: a list of "motion", "geolocation", "wake-lock", "speech", "camera", not /, JSON.stringify(wrong));
     assert.ok(!r.manifest.views.v, 'the view is not offered');
   }
 });
@@ -319,7 +322,14 @@ function manager({ settings = {}, agents = { pane1: true } } = {}) {
   const fix = (lat, lon, more = {}) => call('POST', 'fix', { pane: 'pane1', follow: true, ...more, fix: { lat, lon, accuracy: 8, ...(more.fix || {}) } });
   const cli = (verb, ...args) => P.cli({ command: 'gps', verb, args, cwd: state, who: { terminal: 't7' } });
   const trip = async () => (await call('GET', 'state')).trip;
-  return { P, state, logs, told, call, fix, cli, trip };
+  // A pane that listens (A.stream('/watch')): what it was sent, and a way to go away.
+  const watch = async (view, pane = 'pane1') => {
+    const got = [], ends = [];
+    const res = { headersSent: false, writeHead() { this.headersSent = true; }, write(chunk) { for (const l of String(chunk).split('\n')) if (l.startsWith('data: ')) got.push(JSON.parse(l.slice(6))); return true; }, on(name, fn) { if (name === 'close') ends.push(fn); }, end() { for (const fn of ends.splice(0)) fn(); }, writableLength: 0 };
+    await P.handle('gps', 'POST', 'watch', { body: { pane, view }, url: url('watch'), req: { headers: { origin: 'http://aimeros.test' } }, res });
+    return { got, looks: () => got.filter((x) => x.t === 'look').length, leave: () => res.end() };
+  };
+  return { P, state, logs, told, call, fix, cli, trip, watch };
 }
 const text = (r) => r.out.join('\n');
 
@@ -559,11 +569,148 @@ test('a tile is served as a picture, and the status says what is wrong with a se
   assert.deepStrictEqual([res.code, res.headers['content-type'], res.headers['x-content-type-options'], res.headers['content-security-policy']], [200, 'image/png', 'nosniff', "default-src 'none'; sandbox"]);
   assert.deepStrictEqual([...res.body.slice(1, 4)].map((c) => String.fromCharCode(c)).join(''), 'PNG');
   await assert.rejects(() => m.call('GET', 'tile/14/99999/1.png'), { status: 400 });
-  assert.deepStrictEqual(await m.P.health('gps'), { ok: true, text: 'Ready · no position yet', hint: null, detail: 'The position is read by the pane while it is on screen, and kept in memory only.' });
+  assert.deepStrictEqual(await m.P.health('gps'), { ok: true, text: 'Ready · no position yet', hint: null, detail: 'The position is read by the pane while it is on screen, and kept in memory only. The camera is off until you turn it on in the pane: one picture at a time, when an agent asks to look, deleted when the camera goes off.' });
   await m.fix(0.004, 0.004);
   assert.match((await m.P.health('gps')).text, /^Ready · position now$/);
   m.P.setSettings('gps', { routeServer: 'osrm' });
   assert.deepStrictEqual([(await m.P.health('gps')).ok, (await m.P.health('gps')).text], [false, 'Routing server: not a web address (Settings → Plugins → GPS)']);
+});
+
+// ---------- the camera ----------
+// A stand-in for a picture: the first bytes of a JPEG and nothing of anybody's.
+const jpegBytes = (n = 400, fill = 7) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, fill), Buffer.from([0xff, 0xd9])]);
+const jpeg = (n, fill) => `data:image/jpeg;base64,${jpegBytes(n, fill).toString('base64')}`;
+const lookFile = (m) => path.join(m.state, 'plugins', 'gps', 'look.jpg');
+const cameraOn = async (m, view = 'v1', more = {}) => m.call('POST', 'camera', { view, pane: 'pane1', on: true, ...more });
+// The pane's part of a look: when it is asked, it sends what its camera sees.
+const answering = (m, w, view, frame) => until(() => w.looks() > (answering.n || 0), 'the pane is asked to look').then(() => { answering.n = w.looks(); return m.call('POST', 'frame', { view, width: 1280, height: 720, age: 300, ...frame }); });
+const refused = (p, status, re) => assert.rejects(() => p, (e) => { assert.strictEqual(e.status, status, e.message); if (re) assert.match(e.message, re); return true; });
+
+test('look: with the camera off there is nothing to see, and the agent is told who turns it on', async () => {
+  const m = manager();
+  await m.fix(0.004, 0.0081);
+  await refused(m.cli('look'), 409, /^The camera is off\. Only the user turns it on: the camera button on the map, in the GPS pane of the device that moves\. Ask them to, if seeing the way would help; you cannot\.$/);
+  assert.ok(!/Camera:/.test(text(await m.cli('where'))));
+  assert.ok(!fs.existsSync(lookFile(m)));
+  // A picture is taken only from a pane whose camera the user turned on.
+  await refused(m.call('POST', 'frame', { view: 'v1', jpeg: jpeg(), width: 1280, height: 720 }), 409, /the camera is not on/);
+  // And only a pane, in a browser, says the camera is on.
+  await refused(m.call('POST', 'camera', { view: 'v1', on: true }, { origin: null }), 403);
+  await refused(m.call('POST', 'camera', { on: true }), 400, /need view/);
+});
+
+test('look: the pane is asked for a picture of now; the agent gets a file to read and where it was taken', async () => {
+  const m = manager(), w = await m.watch('v1'), other = await m.watch('v2', 'pane2');
+  await m.fix(0.004, 0.0081, { fix: { heading: 91, speed: 12 } });
+  assert.deepStrictEqual(await cameraOn(m), { on: true, paused: false });
+  assert.match(text(await m.cli('where')), /\nCamera: on \(aimeros gps look gives a picture of what it sees\)$/);
+  answering.n = 0;
+  const [r] = await Promise.all([m.cli('look'), answering(m, w, 'v1', { jpeg: jpeg(400, 1) })]);
+  assert.strictEqual(r.open, null, 'the map is on screen already: nothing is opened');
+  const lines = r.out;
+  assert.strictEqual(lines[0], `Picture: ${lookFile(m)} (1280×720, taken now by the camera of the device the map is on)`);
+  assert.strictEqual(lines[1], 'Read that file to see it. It is the latest picture only: the next look replaces it, and it is deleted when the camera goes off.');
+  assert.deepStrictEqual(lines.slice(2), ['Position: 0.00400, 0.00810 (±8 m), fix now', 'Near: Avenida Atlântica 140, Porto Nulo', 'Moving: 43 km/h, heading east (91°)', 'Route: none'], 'the same facts as where');
+  assert.deepStrictEqual([w.looks(), other.looks()], [1, 0], 'only the pane that has the camera is asked');
+  // The file: the picture itself, the owner's alone, in the plugin's data folder and not in the plugin's own.
+  assert.ok(fs.readFileSync(lookFile(m)).equals(jpegBytes(400, 1)));
+  assert.strictEqual(fs.statSync(lookFile(m)).mode & 0o777, 0o600);
+  assert.ok(!lookFile(m).startsWith(fs.realpathSync(GPS)));
+  // The next look replaces it: one picture, never a film.
+  await Promise.all([m.cli('look'), answering(m, w, 'v1', { jpeg: jpeg(500, 2) })]);
+  assert.ok(fs.readFileSync(lookFile(m)).equals(jpegBytes(500, 2)));
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(lookFile(m))).filter((f) => /look|jpg|jpeg/i.test(f)), ['look.jpg'], 'one file: no second picture, nothing half written');
+  assert.ok(!m.logs.join('\n').includes('look.jpg') && !/0\.0040|0\.0081/.test(m.logs.join('\n')), 'nothing of it in the log');
+  // Nobody asked: nothing is sent up, and what is there is deleted before long.
+  await until(() => !fs.existsSync(lookFile(m)), 'a picture nobody replaced is deleted', 3000);
+});
+
+test('look: a picture that does not come is an error that says how old the last one is', async () => {
+  const m = manager(), w = await m.watch('v1');
+  await cameraOn(m);
+  await refused(m.cli('look'), 409, /^No picture came from the pane in 0 s: the device sleeps, its connection is slow, or it is in a call that holds the camera's picture still\. There is none yet\. Try again in a moment\.$/);
+  answering.n = w.looks();
+  await Promise.all([m.cli('look'), answering(m, w, 'v1', { jpeg: jpeg(), age: 45000 })]);
+  await refused(m.cli('look'), 409, /The last picture was taken 45 s ago: too old to answer from\. Try again in a moment\.$/);
+  assert.strictEqual(w.looks(), 3, 'each look asked the pane');
+});
+
+test('the camera off, behind another pane, or gone with its pane: the picture is deleted and look says which', async () => {
+  const m = manager(), w = await m.watch('v1');
+  await cameraOn(m);
+  answering.n = 0;
+  const shoot = () => Promise.all([m.cli('look'), answering(m, w, 'v1', { jpeg: jpeg() })]);
+  await shoot();
+  assert.ok(fs.existsSync(lookFile(m)));
+  // Behind another pane: the app closed the camera, and opens it again when the pane shows.
+  assert.deepStrictEqual(await cameraOn(m, 'v1', { paused: true }), { on: true, paused: true });
+  assert.ok(!fs.existsSync(lookFile(m)), 'the picture went with the camera');
+  await refused(m.cli('look'), 409, /^The camera is on, but the GPS pane is not on screen on that device, so it sees nothing now\. It looks again by itself when the user is back on the map\.$/);
+  await refused(m.call('POST', 'frame', { view: 'v1', jpeg: jpeg(), width: 1, height: 1 }), 409);
+  assert.ok(!/Camera:/.test(text(await m.cli('where'))));
+  await cameraOn(m);
+  await shoot();
+  // Another open page of the pane (the same pane on a desk) cannot turn this one's camera off.
+  assert.deepStrictEqual(await m.call('POST', 'camera', { view: 'v2', on: false }), { on: false });
+  assert.ok(fs.existsSync(lookFile(m)));
+  // The user's tap: off, and the picture is deleted at once.
+  assert.deepStrictEqual(await m.call('POST', 'camera', { view: 'v1', on: false }), { on: false });
+  assert.ok(!fs.existsSync(lookFile(m)));
+  await refused(m.cli('look'), 409, /^The camera is off\./);
+  // Turned off while an agent waits: the wait ends there.
+  await cameraOn(m);
+  const waiting = m.cli('look');
+  await until(() => w.looks() > answering.n, 'the pane is asked');
+  await m.call('POST', 'camera', { view: 'v1', on: false });
+  await refused(waiting, 409, /^The camera went off before a picture came\. The camera is off\./);
+  // The pane went away (its page closed, the phone's network dropped): a moment to come back, then off.
+  await cameraOn(m);
+  answering.n = w.looks();
+  await shoot();
+  w.leave();
+  const back = await m.watch('v1');
+  await sleep(350);
+  answering.n = 0;
+  await Promise.all([m.cli('look'), answering(m, back, 'v1', { jpeg: jpeg(300, 3) })]);
+  assert.ok(fs.readFileSync(lookFile(m)).equals(jpegBytes(300, 3)), 'it came back in time: the camera is still on');
+  back.leave();
+  await until(() => !fs.existsSync(lookFile(m)), 'the pane is gone: the picture is deleted');
+  await refused(m.cli('look'), 409, /^The camera is off\./);
+});
+
+test('a pane that comes back while an agent waits is asked again; a new pane takes the camera over', async () => {
+  const m = manager();
+  await cameraOn(m);
+  const waiting = m.cli('look'); // nobody listens yet
+  await sleep(50);
+  const w = await m.watch('v1');
+  assert.strictEqual(w.looks(), 1, 'asked as it arrives');
+  await m.call('POST', 'frame', { view: 'v1', jpeg: jpeg(), width: 640, height: 480 });
+  assert.match(text(await waiting), /look\.jpg \(640×480, taken now /);
+  // The camera turned on in another page of the pane: that one has it now, and the old picture is gone.
+  await cameraOn(m, 'v2');
+  assert.ok(!fs.existsSync(lookFile(m)));
+  await refused(m.call('POST', 'frame', { view: 'v1', jpeg: jpeg(), width: 640, height: 480 }), 409);
+});
+
+test('only a JPEG of a sane size is kept; the plugin reloaded or turned off deletes the picture', async () => {
+  const m = manager(), w = await m.watch('v1');
+  await cameraOn(m);
+  const post = (body, opts) => m.call('POST', 'frame', { view: 'v1', width: 1280, height: 720, ...body }, opts);
+  for (const bad of [{}, { jpeg: 'data:image/png;base64,iVBORw0KGgo=' }, { jpeg: `data:image/jpeg;base64,${Buffer.alloc(400, 1).toString('base64')}` }, { jpeg: jpeg(10) }, { jpeg: jpeg(1100 * 1024) }, { jpeg: jpeg(), width: 0 }, { jpeg: `${jpeg()}<script>` }, { jpeg: ['x'] }]) await refused(post(bad), 400, /need a JPEG/);
+  await refused(post({ jpeg: jpeg() }, { origin: null }), 403);
+  assert.ok(!fs.existsSync(lookFile(m)));
+  assert.deepStrictEqual(await post({ jpeg: jpeg() }), { ok: true });
+  assert.ok(fs.existsSync(lookFile(m)));
+  assert.match((await m.P.health('gps')).detail, /in the pane \(it is on now\): one picture at a time/);
+  m.P.reload('gps');
+  assert.ok(!fs.existsSync(lookFile(m)), 'deleted with the backend');
+  await refused(m.cli('look'), 409, /^The camera is off\./);
+  // A picture left behind by a server that stopped without a word is deleted when the plugin starts.
+  fs.writeFileSync(lookFile(m), jpegBytes());
+  m.P.reload('gps');
+  assert.ok(!fs.existsSync(lookFile(m)));
+  void w;
 });
 
 test('the zoom: wide under way, close at a turn, and still close just after it', () => {

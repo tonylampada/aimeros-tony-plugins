@@ -4,7 +4,10 @@
 //     it by every browser. It is posted to the backend while the pane shows, so an agent can ask where the user is;
 //   - the trip (destination, route, pins) is the backend's: an agent sets it with a verb, and it comes down a
 //     stream (A.stream('/watch'));
-//   - nothing here asks another server: tiles, searches and routes all go through the backend.
+//   - nothing here asks another server: tiles, searches and routes all go through the backend;
+//   - the camera is off until the user taps its button, each time the pane loads. While it is on the app's
+//     page hands this view a picture a second (A.camera): the small one on the map is the latest, and one goes
+//     to the backend only when an agent asks to look.
 // window.__gps is for the tests: what is held, and where a place is on the screen.
 (async () => {
   const A = window.aimeros, N = window.GN, L = window.L;
@@ -14,6 +17,7 @@
   // The tiles are asked for by the frame itself, which sends no cookie: A.url gives the plugin's routes with the
   // signature of the frame's own address (an AimerOS from before pairing has no A.url, and needs none).
   const API = A.url ? A.url('/api/plugins/gps') : '/api/plugins/gps';
+  const ME = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''); // this open page of the pane
   let set = A.settings || {};
   const lang = () => (set.lang === 'pt' ? 'pt' : 'en'), units = () => (set.units === 'imperial' ? 'imperial' : 'metric');
   const stage = $('stage'), rot = $('rot');
@@ -216,11 +220,13 @@
     $('card').hidden = false;
     if (heldMarker) { heldMarker.remove(); heldMarker = null; }
     if (place.kind === 'held') heldMarker = L.marker([place.lat, place.lon], { icon: icon(pinHtml({ kind: 'held' })), interactive: true, keyboard: false }).addTo(map);
+    drawCam();
   }
   function closeCard() {
     S.card = null;
     $('card').hidden = true;
     if (heldMarker) { heldMarker.remove(); heldMarker = null; }
+    drawCam();
   }
   // A finger held on the map: that place, with its name once the backend has asked for it.
   async function held(x, y) {
@@ -486,6 +492,7 @@
     if (v > 0.8) sp.textContent = N.fmtSpeed(v, U);
     $('attr').textContent = set.attribution || '';
     drawMe();
+    drawCam();
   }
 
   // ---------- the screen stays on while there is something to follow ----------
@@ -496,6 +503,60 @@
     try { if (want) S.held = (await A.wakeLock.request()) === true; else { S.held = false; await A.wakeLock.release(); } } catch { S.held = false; }
   }
   A.on('wakeLock', (h) => { S.held = !!h; });
+
+  // ---------- the camera: what the user sees, for the agent to look at ----------
+  // `want` is the user's tap; `on` is whether the app has the camera open now (not while this pane is behind
+  // another). The backend is told both, so an agent that asks to look hears why there is nothing to see.
+  const cam = { want: false, on: false, frame: null, asked: false, sending: false, said: Promise.resolve() };
+  const camTell = () => { cam.said = cam.said.then(() => A.post('/camera', { view: ME, pane: A.pane.id, on: cam.want, paused: cam.want && !cam.on })).catch(() => {}); return cam.said; };
+  function drawCam() {
+    const stale = cam.want && (!cam.frame || Date.now() - cam.frame.at > 5000);
+    $('cam').setAttribute('aria-pressed', String(cam.want));
+    $('cam').setAttribute('aria-label', cam.want ? 'The camera is on. Turn it off' : 'Camera: let the agent see what it sees');
+    $('camview').hidden = !cam.want;
+    $('camview').dataset.stale = stale ? '1' : '0';
+    $('camtext').textContent = !cam.on ? 'Camera starting…' : stale ? 'Camera on · no picture' : 'Camera on';
+    document.body.dataset.cam = cam.want ? '1' : '0';
+    if (cam.frame) { if ($('campic').dataset.at !== String(cam.frame.at)) { $('campic').dataset.at = String(cam.frame.at); $('campic').src = cam.frame.jpeg; } }
+    else { $('campic').removeAttribute('src'); delete $('campic').dataset.at; }
+    if (!cam.want) return;
+    // Above the map's credit and the speed, and above a place's card while one is open.
+    const h = stage.clientHeight, tops = [$('attr'), $('speed'), $('card')].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect().top);
+    document.body.style.setProperty('--camb', `${Math.round(h - Math.min(...tops) + 8)}px`);
+  }
+  async function camSet(on) {
+    if (on === cam.want) return;
+    cam.want = on; cam.on = false; cam.frame = null; cam.asked = false;
+    drawCam();
+    if (!on) { camTell(); try { await A.camera.stop(); } catch {} return; }
+    try {
+      cam.on = (await A.camera.start({ facing: 'environment', size: 1280, every: 1000 })) === true;
+      if (cam.want) A.toast('Camera on: the agent can look when you ask');
+    } catch (e) {
+      cam.want = false;
+      A.toast(e.status === 403 ? 'The camera is not allowed for this site. Allow it, then tap again.' : e.status === 501 ? 'This browser gives no camera' : 'No camera on this device');
+    }
+    drawCam();
+    camTell();
+  }
+  // The latest picture goes up when an agent asked to look, one at a time; a picture that is not of now
+  // waits for the next one.
+  async function camSend() {
+    const f = cam.frame;
+    if (!cam.asked || cam.sending || !cam.want || !f || Date.now() - f.at > 2500) return;
+    cam.asked = false; cam.sending = true;
+    try { await cam.said; await A.post('/frame', { view: ME, jpeg: f.jpeg, width: f.width, height: f.height, age: Date.now() - f.at }); } catch {}
+    cam.sending = false;
+    camSend();
+  }
+  if (A.camera) {
+    $('cam').hidden = false;
+    $('cam').onclick = () => { touch(); camSet(!cam.want); };
+    $('camview').onclick = () => camSet(false);
+    A.on('frame', (f) => { if (!cam.want || !f || typeof f.jpeg !== 'string') return; cam.on = true; cam.frame = f; drawCam(); camSend(); });
+    A.on('camera', (on) => { if (!cam.want) return; cam.on = !!on; if (!on) cam.frame = null; drawCam(); camTell(); });
+    A.on('cameraError', (e) => { if (!cam.want) return; cam.want = false; cam.on = false; cam.frame = null; drawCam(); camTell(); A.toast(e && e.code === 'denied' ? 'The camera is not allowed for this site' : 'The camera stopped'); });
+  }
 
   // ---------- ◎: pointing at a place of the map ----------
   // The map is many pictures; what the user means is the place under the pointer. So while the target is on,
@@ -575,12 +636,14 @@
   let watch = null, again = 0;
   function listen() {
     if (watch || !A.visible) return;
-    const mine = watch = A.stream('/watch', { pane: A.pane.id }, (m) => {
+    const mine = watch = A.stream('/watch', { pane: A.pane.id, view: ME }, (m) => {
+      if (m.t === 'look') { cam.asked = true; camSend(); return; }
       if (m.t === 'trip') setTrip(m.trip, m.focus);
       else if (m.t === 'fix' && m.fix && !mineIsLive()) onFix(m.fix, true);
       else if (m.t === 'routing') { S.trip.routing = !!m.on; draw(); }
     });
     mine.done.then(() => { if (watch === mine) { watch = null; clearTimeout(again); again = setTimeout(listen, 3000); } });
+    if (cam.want) camTell(); // a backend that lost this pane for a while hears the camera is still on
   }
   A.on('visible', (v) => {
     if (!v) { if (watch) { const w = watch; watch = null; w.close(); } }
@@ -611,6 +674,7 @@
       prog: S.prog, arrived: S.trip.arrived, rev: S.trip.rev, pins: S.trip.pins, dest: S.trip.dest, card: S.card, sheet: S.sheet,
       banner: $('banner').hidden ? null : { kind: $('banner').dataset.kind, dist: $('bdist').textContent, text: $('binstr').textContent, then: $('bthen').textContent },
       status: $('status').hidden ? null : $('status').textContent, wake: S.wake, held: S.held, voice: S.voice, tiles: stage.querySelectorAll('img.leaflet-tile-loaded').length,
+      cam: { want: cam.want, on: cam.on, frame: cam.frame ? { width: cam.frame.width, height: cam.frame.height, at: cam.frame.at } : null, light: $('camview').hidden ? null : $('camtext').textContent },
     }),
   };
 })();

@@ -24,11 +24,14 @@
 <div id="status" class="ui" role="status" hidden></div>
 
 <div id="side" class="ui">
+  <button type="button" id="cam" aria-label="Camera: let the agent see what it sees" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
   <button type="button" id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button type="button" id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
   <button type="button" id="follow" aria-label="Follow my position" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 3.5l7 16.5-7-3.5-7 3.5z"/></svg></button>
 </div>
 <div id="speed" class="ui" hidden></div>
+<!-- The camera, while it is on: what it sees, and a mark that says so over everything else. A tap turns it off. -->
+<button type="button" id="camview" class="ui" aria-label="The camera is on. Turn it off" hidden><img id="campic" alt=""><span id="camlight"><i></i><span id="camtext">Camera on</span></span></button>
 <div id="attr" class="ui"></div>
 
 <div id="card" class="ui" hidden>

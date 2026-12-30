@@ -1,15 +1,17 @@
 ---
-description: A map in a pane that shows where the user is and guides them along a route, for when they drive, ride or walk while talking to you. Use when the user asks where they are, wants directions or a route somewhere ("me leva até…", "route me to…", "quanto falta?", "how far is it?"), asks for something near them or on the way ("tem posto de gasolina por perto?", "a pharmacy on the way"), or when a message that starts with 🧭 GPS tells you of a turn, a new route or the arrival. Run `aimeros gps where` before you answer anything about their position.
+description: A map in a pane that shows where the user is and guides them along a route, for when they drive, ride or walk while talking to you. Use when the user asks where they are, wants directions or a route somewhere ("me leva até…", "route me to…", "quanto falta?", "how far is it?"), asks for something near them or on the way ("tem posto de gasolina por perto?", "a pharmacy on the way"), asks about what is in front of them ("which exit?", "is this the building?", "o que diz a placa?"), or when a message that starts with 🧭 GPS tells you of a turn, a new route or the arrival. Run `aimeros gps where` before you answer anything about their position.
 ---
 
 # GPS: the user's map, position and route
 
 The user has a map open in a pane, often on a phone on a car mount, and talks to you while moving. The pane reads
-the device's position and draws the route. You see what it sees and you set the route, with these commands:
+the device's position and draws the route. You see what it sees and you set the route, with these commands. When
+the user turns the pane's camera on, you can also see what is in front of them.
 
 ```sh
 aimeros gps open                          # open the map beside the conversation
 aimeros gps where                         # position, address, speed, heading, the route, the next turns, the ETA
+aimeros gps look                          # a picture of what the camera sees now, as a file to read, plus what `where` says
 aimeros gps route <destination | lat,lon> # set the destination: words to search for, or coordinates
 aimeros gps near "<what>"                 # places near the position, or along the route: numbered pins
 aimeros gps pin <lat,lon> "<label>"       # put a pin on the map
@@ -32,6 +34,15 @@ aimeros gps clear [route | pins]          # take the route and the pins away
   numbered pins on the map and prints them with how far each is. With a route they are the ones ahead, in
   order. To go to one, `aimeros gps route <its lat,lon>`: that replaces the destination (there are no stops on
   the way).
+- **What the user sees.** When they ask about something in front of them ("which exit is it?", "is this the
+  building?", "what does that sign say?"), run `aimeros gps look`. Its first line is the path of a JPEG: read
+  that file as an image, then answer in a few words. The rest is what `where` says, so you know where the
+  picture was taken and which turn comes next. Each look is one picture of that moment: for anything that
+  changes (a sign that came closer, the next junction) look again, never answer from the picture before.
+  Look when the user asks, not on every turn.
+- **The camera is the user's to turn on.** It is off until they tap the camera button on the map, each time
+  the map is opened; you cannot turn it on. When `look` says it is off, ask them to tap it, once. When it
+  says the pane is not on screen, or that no picture came, say you cannot see right now; do not guess.
 - **What the user points at** in the pane comes to you as a `<pane-ref>` line: a place of the map
   ("GPS · -0.01230, 0.04560"), a pin, the destination, a turn of the route. Its coordinates go straight into
   `aimeros gps route` or `aimeros gps pin`.
@@ -57,6 +68,9 @@ conversation:
 
 - The user's position is private. Do not repeat coordinates or an address back unless they ask, do not write
   them to a file, and do not send them anywhere but these commands.
+- The picture is private too, and it is one file: the next look replaces it and it is deleted when the camera
+  goes off. Read it where it is. Do not copy it, attach it, upload it or send it anywhere, and say of it only
+  what the user asked.
 - Keep answers short and spoken: no tables, no links, no coordinates read aloud. Distances as the map says
   them ("3.2 km", "7 minutes").
 - You cannot turn the plugin on, and you cannot give the position yourself: it comes from the pane, on the
