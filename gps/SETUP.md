@@ -74,8 +74,7 @@ it?", "is this the building?", "what does that sign say?".
 - The first time, the browser asks whether AimerOS may use the camera. Allow it. Like the position, it needs
   **https** (or `localhost`).
 - **In the iPhone app** the camera is allowed for your AimerOS without a question each time. During a voice
-  call it needs an app that gives the page the camera while the call has the microphone (a build from the
-  `gps-camera` branch of the app, or later); with an older app the button says the camera is not allowed
-  while you are in a call. If the small picture says "Camera on · no picture" during a call, the phone's
+  call it needs a version of the app that gives the page the camera while the call has the microphone;
+  with an older one the button says the camera is not allowed while you are in a call. If the small picture says "Camera on · no picture" during a call, the phone's
   browser cannot take pictures while the call holds the page's videos still: the agent is told there is no
   picture, and it works again when the call ends, or in Safari.
